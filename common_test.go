@@ -1,6 +1,8 @@
 package fest
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -46,4 +48,44 @@ func TestCommonBugAddUniqueDuplicateItemsWithExisting(t *testing.T) {
 	s := []string{"b"}
 	addUnique(&s, "a", "b", "a")
 	require.Equal(t, []string{"b", "a"}, s)
+}
+
+func TestEnabledUnitsInDirs(t *testing.T) {
+	unitDir := t.TempDir()
+	configDir := t.TempDir()
+
+	unit := func(name string) string {
+		t.Helper()
+		path := filepath.Join(unitDir, name)
+		require.NoError(t, os.WriteFile(path, nil, 0o644))
+		return path
+	}
+	link := func(dir, name, target string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Join(configDir, dir), 0o755))
+		require.NoError(t, os.Symlink(target, filepath.Join(configDir, dir, name)))
+	}
+
+	link("multi-user.target.wants", "docker.service", unit("docker.service"))
+	link("multi-user.target.wants", "getty@tty1.service", unit("getty@.service"))
+	link(".", "display-manager.service", unit("sddm.service"))
+	link(".", "masked.service", "/dev/null")
+	link("multi-user.target.wants", "masked.service", unit("masked.service"))
+	link("multi-user.target.wants", "dangling.service", filepath.Join(unitDir, "missing.service"))
+
+	// A .wants dir that is itself a symlink must still be scanned.
+	require.NoError(t, os.MkdirAll(filepath.Join(unitDir, "custom.wants"), 0o755))
+	require.NoError(t, os.Symlink(unit("real.service"), filepath.Join(unitDir, "custom.wants", "real.service")))
+	require.NoError(t, os.Symlink(filepath.Join(unitDir, "custom.wants"), filepath.Join(configDir, "custom.target.wants")))
+
+	units, err := enabledUnitsInDirs([]string{configDir}, []string{unitDir})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"docker", "getty@", "sddm", "real"}, units["service"])
+	require.Empty(t, units["timer"])
+	require.NotContains(t, units, "wants")
+}
+
+func TestEnabledUnitsInDirsMissingConfigDirs(t *testing.T) {
+	_, err := enabledUnitsInDirs([]string{filepath.Join(t.TempDir(), "missing")}, nil)
+	require.ErrorIs(t, err, errNoUnitConfigDirs)
 }

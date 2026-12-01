@@ -71,7 +71,7 @@ func (g goPackages) getBinaryModule(binPath string) (string, error) {
 
 func (g goPackages) ListInstalled() ([]string, error) {
 	return goListCache.getOrSet(func() ([]string, error) {
-		if _, err := types.Cmd("go", "version").StdoutErr(); err != nil {
+		if !commandExists("go") {
 			slog.Debug("go is not installed or not available")
 			return []string{}, nil
 		}
@@ -112,7 +112,7 @@ func (g goPackages) ListExplicit() ([]string, error) {
 func (g goPackages) Install(pkgs []string) error {
 	defer goListCache.invalidate()
 
-	if _, err := types.Cmd("go", "version").StdoutErr(); err != nil {
+	if !commandExists("go") {
 		slog.Warn("go is not installed, skipping Go package installation")
 		return nil
 	}
@@ -133,7 +133,7 @@ func (g goPackages) Install(pkgs []string) error {
 func (g goPackages) Uninstall(pkgs []string) error {
 	defer goListCache.invalidate()
 
-	if _, err := types.Cmd("go", "version").StdoutErr(); err != nil {
+	if !commandExists("go") {
 		return nil
 	}
 
@@ -196,7 +196,7 @@ func (g goPackages) GetDependencies() (map[string][]string, error) { return nil,
 func (g goPackages) Update() error {
 	defer goListCache.invalidate()
 
-	if _, err := types.Cmd("go", "version").StdoutErr(); err != nil {
+	if !commandExists("go") {
 		slog.Warn("go is not installed, skipping Go package update")
 		return nil
 	}

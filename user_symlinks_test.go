@@ -1,6 +1,7 @@
 package fest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,4 +60,23 @@ func TestBrokenLinksReportsNonENOENTFailures(t *testing.T) {
 	require.Contains(t, broken, loop, "a symlink loop is broken and must be reported")
 	require.Contains(t, broken, throughFile, "a symlink through a non-directory is broken and must be reported")
 	require.NotContains(t, broken, healthy, "a healthy symlink must not be reported")
+}
+
+func TestBrokenLinksMany(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	require.NoError(t, os.WriteFile(target, []byte("x"), 0o644))
+
+	var links []string
+	for i := range 40 {
+		link := filepath.Join(dir, fmt.Sprintf("link%02d", i))
+		dest := target
+		if i%2 == 0 {
+			dest = filepath.Join(dir, "missing")
+		}
+		require.NoError(t, os.Symlink(dest, link))
+		links = append(links, link)
+	}
+
+	require.Len(t, brokenLinks(links), 20)
 }

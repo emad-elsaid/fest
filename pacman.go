@@ -176,8 +176,8 @@ func (p *pacman) GetDependencies() (map[string][]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read pacman local database: %w", err)
 	}
-	deps := make(map[string][]string)
-	provides := make(map[string][]string)
+	deps := make(map[string][]string, len(installed))
+	provides := make(map[string][]string, len(installed))
 	stripVersion := func(s string) string {
 		if index := strings.IndexAny(s, "><="); index >= 0 {
 			return s[:index]
@@ -195,19 +195,11 @@ func (p *pacman) GetDependencies() (map[string][]string, error) {
 		}
 	}
 	// Resolve virtual packages to real packages
-	resolved := make(map[string][]string)
+	resolved := make(map[string][]string, len(deps))
 	for pkg, pkgDeps := range deps {
-		// Use map to deduplicate dependencies
-		uniqueDeps := make(map[string]bool)
-		for _, dep := range pkgDeps {
-			for _, realPkg := range provides[dep] {
-				uniqueDeps[realPkg] = true
-			}
-		}
-		// Convert map back to slice
-		for dep := range uniqueDeps {
-			resolved[pkg] = append(resolved[pkg], dep)
-		}
+		resolved[pkg] = lo.Uniq(lo.FlatMap(pkgDeps, func(dep string, _ int) []string {
+			return provides[dep]
+		}))
 	}
 	return resolved, nil
 }

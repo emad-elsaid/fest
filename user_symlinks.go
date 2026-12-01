@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -94,9 +95,30 @@ func (u symlinks) findBrokenSymlinks(searchPath string) ([]string, error) {
 
 // brokenLinks keeps the non-ignored links whose target cannot be resolved.
 func brokenLinks(links []string) []string {
-	return slices.DeleteFunc(append([]string{}, links...), func(link string) bool {
-		return isIgnoredLink(link) || !isBrokenLink(link)
-	})
+	if len(links) == 0 {
+		return nil
+	}
+
+	workers := min(len(links), max(4, 4*runtime.GOMAXPROCS(0)))
+	chunk := (len(links) + workers - 1) / workers
+	parts := slices.Collect(slices.Chunk(links, chunk))
+	results := make([][]string, len(parts))
+
+	var wg sync.WaitGroup
+	for i, part := range parts {
+		wg.Go(func() {
+			var broken []string
+			for _, link := range part {
+				if !isIgnoredLink(link) && isBrokenLink(link) {
+					broken = append(broken, link)
+				}
+			}
+			results[i] = broken
+		})
+	}
+	wg.Wait()
+
+	return slices.Concat(results...)
 }
 
 // isIgnoredLink reports whether the link names one of the files to ignore.

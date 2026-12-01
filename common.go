@@ -7,8 +7,14 @@
 package fest
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -16,6 +22,12 @@ import (
 	"github.com/manifoldco/promptui"
 	"github.com/samber/lo"
 )
+
+// commandExists reports whether name is on PATH.
+func commandExists(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
+}
 
 // listCache memoizes the result of an expensive ListInstalled scan so that a
 // manager's ListInstalled and ListExplicit (which delegates to it) do not
@@ -230,8 +242,144 @@ func listSystemdUnits(unitType string, user bool) ([]string, error) {
 	return systemdUnitCaches[user].list(unitType)
 }
 
+// systemdUnitsFromSystemctl forces the systemctl source, used by tests.
+var systemdUnitsFromSystemctl bool
+
+// knownUnitTypes are the systemd unit types fest manages.
+var knownUnitTypes = map[string]struct{}{
+	"service": {},
+	"socket":  {},
+	"timer":   {},
+}
+
+// errNoUnitConfigDirs means no systemd config dir was found.
+var errNoUnitConfigDirs = errors.New("no systemd config dirs found")
+
 // listEnabledUnits lists enabled unit files for a scope, grouped by unit type.
 func listEnabledUnits(user bool) (map[string][]string, error) {
+	if !systemdUnitsFromSystemctl {
+		units, err := enabledUnitsFromDisk(user)
+		if err == nil {
+			return units, nil
+		}
+
+		slog.Debug("Falling back to systemctl list-unit-files", "error", err)
+	}
+	return enabledUnitsFromSystemctl(user)
+}
+
+// enabledUnitsFromDisk reads systemd enablement symlinks directly.
+func enabledUnitsFromDisk(user bool) (map[string][]string, error) {
+	return enabledUnitsInDirs(unitConfigDirs(user), unitFilePathDirs(user))
+}
+
+// enabledUnitsInDirs collects enabled units from systemd config dirs.
+func enabledUnitsInDirs(configDirs, unitDirs []string) (map[string][]string, error) {
+	units := make(map[string][]string, 4)
+	seen := make(map[string]struct{})
+
+	add := func(base string) {
+		name, unitType := splitUnitName(base)
+		if _, ok := knownUnitTypes[unitType]; !ok {
+			return
+		}
+		if unitMasked(configDirs, base) {
+			return
+		}
+
+		key := unitType + "/" + name
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		units[unitType] = append(units[unitType], name)
+	}
+
+	// addWants treats a .wants/.requires link as enabling its target.
+	addWants := func(link string) {
+		info, err := os.Stat(link)
+		if err != nil || info.IsDir() {
+			return
+		}
+		target, err := os.Readlink(link)
+		if err != nil {
+			return
+		}
+		add(filepath.Base(target))
+	}
+
+	// addAlias treats a config-dir symlink as enabling a unit in a unit dir.
+	addAlias := func(link string) {
+		target, err := filepath.EvalSymlinks(link)
+		if err != nil || !inDirs(target, unitDirs) {
+			return
+		}
+		add(filepath.Base(target))
+	}
+
+	// scanWants records the symlinks inside one .wants/.requires dir.
+	scanWants := func(dir string) {
+		links, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, want := range links {
+			if want.Type()&fs.ModeSymlink != 0 {
+				addWants(filepath.Join(dir, want.Name()))
+			}
+		}
+	}
+
+	found := false
+	for _, dir := range configDirs {
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		found = true
+
+		for _, entry := range entries {
+			link := filepath.Join(dir, entry.Name())
+			if entry.Type()&fs.ModeSymlink != 0 {
+				if isWantsDir(entry.Name()) {
+					scanWants(link)
+				} else {
+					addAlias(link)
+				}
+				continue
+			}
+			if entry.IsDir() && isWantsDir(entry.Name()) {
+				scanWants(link)
+			}
+		}
+	}
+
+	if !found {
+		return nil, errNoUnitConfigDirs
+	}
+	return units, nil
+}
+
+// unitMasked reports whether unit is masked in one of configDirs.
+func unitMasked(configDirs []string, unit string) bool {
+	for _, dir := range configDirs {
+		path := filepath.Join(dir, unit)
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+		if target, err := filepath.EvalSymlinks(path); err == nil && target == "/dev/null" {
+			return true
+		}
+	}
+	return false
+}
+
+// enabledUnitsFromSystemctl asks systemctl which units are enabled.
+func enabledUnitsFromSystemctl(user bool) (map[string][]string, error) {
 	args := []string{"list-unit-files", "--state=enabled", "--no-legend"}
 	if user {
 		args = append([]string{"--user"}, args...)
@@ -253,13 +401,52 @@ func listEnabledUnits(user bool) (map[string][]string, error) {
 		}
 
 		name, unitType := splitUnitName(fields[0])
-		if unitType == "" {
+		if _, ok := knownUnitTypes[unitType]; !ok {
 			continue
 		}
 		units[unitType] = append(units[unitType], name)
 	}
 
 	return units, nil
+}
+
+// unitConfigDirs returns the dirs where systemd enablement symlinks live.
+func unitConfigDirs(user bool) []string {
+	if !user {
+		return []string{"/etc/systemd/system", "/run/systemd/system"}
+	}
+
+	var dirs []string
+	if config, err := os.UserConfigDir(); err == nil {
+		dirs = append(dirs, filepath.Join(config, "systemd", "user"))
+	}
+
+	if runtime := os.Getenv("XDG_RUNTIME_DIR"); runtime != "" {
+		dirs = append(dirs, filepath.Join(runtime, "systemd", "user"))
+	} else {
+		dirs = append(dirs, filepath.Join("/run/user", strconv.Itoa(os.Getuid()), "systemd", "user"))
+	}
+
+	return append(dirs, "/etc/systemd/user")
+}
+
+// unitFilePathDirs returns the dirs that hold actual unit files.
+func unitFilePathDirs(user bool) []string {
+	dirs := unitConfigDirs(user)
+	if user {
+		return append(dirs, "/usr/local/lib/systemd/user", "/usr/lib/systemd/user")
+	}
+	return append(dirs, "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system")
+}
+
+// isWantsDir reports whether name is a systemd .wants or .requires dir.
+func isWantsDir(name string) bool {
+	return strings.HasSuffix(name, ".wants") || strings.HasSuffix(name, ".requires")
+}
+
+// inDirs reports whether path lives directly in one of dirs.
+func inDirs(path string, dirs []string) bool {
+	return lo.Contains(dirs, filepath.Dir(path))
 }
 
 // splitUnitName splits "foo.service" into "foo" and "service".

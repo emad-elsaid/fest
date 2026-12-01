@@ -61,7 +61,8 @@ func BenchmarkExcluded(b *testing.B) {
 	b.ReportAllocs()
 
 	for b.Loop() {
-		e.match("cache", "projects/app/.cache")
+		e.matchName("cache")
+		e.matchRel("projects/app/.cache")
 	}
 }
 

@@ -5,7 +5,6 @@
 package fd
 
 import (
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -51,16 +50,22 @@ func Symlinks(root string, excludes []string) ([]string, error) {
 		}
 	}
 
-	entries, err := readDir(resolved)
-	if err != nil {
+	if err := w.walkDirE(resolved, ""); err != nil {
 		return nil, err
 	}
-
-	w.walkEntries(resolved, "", entries)
 	w.wg.Wait()
 
 	return w.links, nil
 }
+
+// entryKind is the file type the walker cares about.
+type entryKind uint8
+
+const (
+	kindOther entryKind = iota
+	kindDir
+	kindLink
+)
 
 // walker walks one tree and collects its symlinks.
 type walker struct {
@@ -77,61 +82,54 @@ type walker struct {
 	links []string
 }
 
-// readDir reads a directory without sorting its entries.
-func readDir(dir string) ([]fs.DirEntry, error) {
-	file, err := os.Open(dir)
-	if err != nil {
-		return nil, err
-	}
-
-	entries, err := file.ReadDir(-1)
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-
-	return entries, err
+// walkDirE walks dir, returning read errors to the caller.
+func (w *walker) walkDirE(dir, rel string) error {
+	return readEntries(dir, func(name string, kind entryKind) {
+		w.handle(dir, rel, name, kind)
+	})
 }
 
-// walkDir visits the entries of dir, skipping unreadable subdirectories.
-func (w *walker) walkDir(dir, rel string) {
-	entries, err := readDir(dir)
-	if err != nil {
+// walkDir walks dir, skipping unreadable subdirectories.
+func (w *walker) walkDir(dir, rel string) { _ = w.walkDirE(dir, rel) }
+
+// handle dispatches one directory entry.
+func (w *walker) handle(dir, rel, name string, kind entryKind) {
+	if w.excludes.matchName(name) {
 		return
 	}
 
-	w.walkEntries(dir, rel, entries)
-}
-
-// walkEntries visits entries, walking subdirectories concurrently when possible.
-func (w *walker) walkEntries(dir, rel string, entries []fs.DirEntry) {
-	for _, entry := range entries {
-		name := entry.Name()
+	switch kind {
+	case kindDir:
 		childRel := w.childRel(rel, name)
-
-		if w.excludes.match(name, childRel) {
-			continue
+		if w.excludes.matchRel(childRel) {
+			return
 		}
-
-		switch {
-		case entry.Type()&fs.ModeSymlink != 0:
-			w.addLink(dir, name)
-		case entry.IsDir():
-			child := filepath.Join(dir, name)
-			if w.trySpawn(child, childRel) {
-				continue
+		child := filepath.Join(dir, name)
+		if w.trySpawn(child, childRel) {
+			return
+		}
+		w.walkDir(child, childRel)
+	case kindLink:
+		if w.needRel {
+			child := name
+			if rel != "" {
+				child = rel + "/" + name
 			}
-			w.walkDir(child, childRel)
+			if w.excludes.matchRel(child) {
+				return
+			}
 		}
+		w.addLink(dir, name)
 	}
 }
 
-// childRel returns name relative to the walk root when exclusion rules need it.
+// childRel returns name relative to the walk root when needed.
 func (w *walker) childRel(rel, name string) string {
 	if !w.needRel {
 		return ""
 	}
 	if rel == "" {
-		return name
+		return strings.Clone(name)
 	}
 	return rel + "/" + name
 }
@@ -214,8 +212,8 @@ func hasMeta(pattern string) bool {
 // needsRel reports whether matching requires the path relative to the root.
 func (e *excluder) needsRel() bool { return len(e.paths) > 0 }
 
-// match reports whether name or rel is excluded.
-func (e *excluder) match(name, rel string) bool {
+// matchName reports whether a base name is excluded.
+func (e *excluder) matchName(name string) bool {
 	if e.names != nil {
 		if _, ok := e.names[name]; ok {
 			return true
@@ -228,6 +226,11 @@ func (e *excluder) match(name, rel string) bool {
 		}
 	}
 
+	return false
+}
+
+// matchRel reports whether a root-relative path is excluded.
+func (e *excluder) matchRel(rel string) bool {
 	for _, p := range e.paths {
 		if !p.glob {
 			if rel == p.pattern || strings.HasSuffix(rel, p.suffix) {

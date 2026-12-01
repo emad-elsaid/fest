@@ -42,7 +42,7 @@ func (f flatpak) ResourceName() string         { return string(ResourceFlatpak) 
 func (f flatpak) Match(want, have string) bool { return want == have }
 
 func (f flatpak) ListInstalled() ([]string, error) {
-	if _, err := types.Cmd("flatpak", "--version").StdoutErr(); err != nil {
+	if !commandExists("flatpak") {
 		slog.Debug("flatpak is not installed or not available")
 		return []string{}, nil
 	}
@@ -72,7 +72,7 @@ func (f flatpak) ListExplicit() ([]string, error) {
 }
 
 func (f flatpak) Install(apps []string) error {
-	if _, err := types.Cmd("flatpak", "--version").StdoutErr(); err != nil {
+	if !commandExists("flatpak") {
 		slog.Warn("flatpak is not installed, skipping flatpak installation")
 		return nil
 	}
@@ -88,7 +88,7 @@ func (f flatpak) Install(apps []string) error {
 }
 
 func (f flatpak) Uninstall(apps []string) error {
-	if _, err := types.Cmd("flatpak", "--version").StdoutErr(); err != nil {
+	if !commandExists("flatpak") {
 		return nil
 	}
 
@@ -107,7 +107,7 @@ func (f flatpak) MarkExplicit([]string) error {
 }
 
 func (f flatpak) Update() error {
-	if _, err := types.Cmd("flatpak", "--version").StdoutErr(); err != nil {
+	if !commandExists("flatpak") {
 		slog.Warn("flatpak is not installed, skipping flatpak update")
 		return nil
 	}

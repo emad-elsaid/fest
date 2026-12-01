@@ -149,19 +149,27 @@ func readDesc(path string) (map[string][]string, error) {
 		return nil, err
 	}
 
-	return parseDesc(string(data)), nil
+	return parseDesc(string(data), wantedFields), nil
 }
 
-// parseDesc parses pacman's %KEY% value block format.
-func parseDesc(data string) map[string][]string {
-	fields := make(map[string][]string)
+// wantedFields are the pacman fields fest reads.
+var wantedFields = map[string]struct{}{
+	"NAME": {}, "DEPENDS": {}, "PROVIDES": {}, "REASON": {},
+}
+
+// parseDesc parses pacman's %KEY% value block format, keeping only keep keys.
+func parseDesc(data string, keep map[string]struct{}) map[string][]string {
+	fields := make(map[string][]string, len(keep))
 
 	key := ""
-	for line := range strings.Lines(data) {
-		line = strings.TrimSuffix(line, "\n")
-
+	for line := range strings.SplitSeq(data, "\n") {
 		if len(line) > 2 && line[0] == '%' && line[len(line)-1] == '%' {
 			key = line[1 : len(line)-1]
+			if keep != nil {
+				if _, ok := keep[key]; !ok {
+					key = ""
+				}
+			}
 			continue
 		}
 

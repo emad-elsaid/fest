@@ -1,6 +1,8 @@
 package fest
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -218,4 +220,51 @@ func TestNpmBugDeclareTrimsSurroundingWhitespace(t *testing.T) {
 	// forever and `npm install -g " eslint @latest"` fails.
 	require.True(t, npmPackages{}.Match(wantedNpmPackages[0], "eslint@8.50.0"),
 		"declared %q must match installed eslint@8.50.0", wantedNpmPackages[0])
+}
+
+func TestReadNpmPackages(t *testing.T) {
+	root := t.TempDir()
+
+	writePkg := func(dir, contents string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, dir, "package.json"), []byte(contents), 0o644))
+	}
+
+	writePkg("plain", `{"name":"plain","version":"1.2.3"}`)
+	writePkg("@scope/pkg", `{"name":"@scope/pkg","version":"0.4.0"}`)
+	writePkg("nameless", `{"version":"9.9.9"}`)
+	writePkg("versionless", `{"name":"versionless"}`)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".bin"), 0o755))
+
+	packages, err := readNpmPackages(root)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{
+		"plain@1.2.3",
+		"@scope/pkg@0.4.0",
+		"nameless@9.9.9",
+	}, packages)
+}
+
+func TestNpmrcPrefix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".npmrc")
+	require.NoError(t, os.WriteFile(path, []byte("; comment\nprefix = ~/npm\n"), 0o644))
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	require.Equal(t, "~/npm", npmrcPrefix(path))
+	require.Equal(t, filepath.Join(home, "npm"), expandHome("~/npm"))
+	require.Equal(t, "", npmrcPrefix(filepath.Join(t.TempDir(), "missing")))
+}
+
+func TestNpmGlobalRootFromEnv(t *testing.T) {
+	prefix := t.TempDir()
+	t.Setenv("NPM_CONFIG_PREFIX", prefix)
+	t.Setenv("npm_config_prefix", "")
+
+	modules := filepath.Join(prefix, "lib", "node_modules")
+	require.NoError(t, os.MkdirAll(modules, 0o755))
+
+	root, ok := npmGlobalRoot()
+	require.True(t, ok)
+	require.Equal(t, modules, root)
 }

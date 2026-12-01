@@ -147,7 +147,7 @@ func (r rubyGems) compareVer(v1, v2 string) int {
 
 func (r rubyGems) ListInstalled() ([]string, error) {
 	return rubyListCache.getOrSet(func() ([]string, error) {
-		if _, err := types.Cmd("ruby", "--version").StdoutErr(); err != nil {
+		if !commandExists("ruby") {
 			slog.Debug("ruby is not installed or not available")
 			return []string{}, nil
 		}
@@ -175,7 +175,7 @@ func (r rubyGems) ListExplicit() ([]string, error) {
 func (r rubyGems) Install(gems []string) error {
 	defer rubyListCache.invalidate()
 
-	if _, err := types.Cmd("gem", "--version").StdoutErr(); err != nil {
+	if !commandExists("gem") {
 		slog.Warn("gem is not installed, skipping Ruby gem installation")
 		return nil
 	}
@@ -204,7 +204,7 @@ func (r rubyGems) Install(gems []string) error {
 func (r rubyGems) Uninstall(gems []string) error {
 	defer rubyListCache.invalidate()
 
-	if _, err := types.Cmd("gem", "--version").StdoutErr(); err != nil {
+	if !commandExists("gem") {
 		return nil
 	}
 
@@ -228,7 +228,7 @@ func (r rubyGems) GetDependencies() (map[string][]string, error) { return nil, n
 func (r rubyGems) Update() error {
 	defer rubyListCache.invalidate()
 
-	if _, err := types.Cmd("gem", "--version").StdoutErr(); err != nil {
+	if !commandExists("gem") {
 		slog.Warn("gem is not installed, skipping Ruby gem update")
 		return nil
 	}

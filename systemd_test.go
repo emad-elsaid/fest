@@ -35,6 +35,11 @@ func SystemdBugFakeSystemctl(t *testing.T) string {
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0755))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	previous := systemdUnitsFromSystemctl
+	systemdUnitsFromSystemctl = true
+	t.Cleanup(func() { systemdUnitsFromSystemctl = previous })
+
 	return state
 }
 

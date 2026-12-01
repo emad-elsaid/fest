@@ -120,3 +120,15 @@ func writeDesc(t *testing.T, dbPath, entry, contents string) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "desc"), []byte(contents), 0o644))
 }
+
+func TestParseDescFiltersFields(t *testing.T) {
+	data := "%NAME%\nfoo\n%VERSION%\n1.0\n%DEPENDS%\nbar\n"
+
+	fields := parseDesc(data, wantedFields)
+	require.Equal(t, []string{"foo"}, fields["NAME"])
+	require.Equal(t, []string{"bar"}, fields["DEPENDS"])
+	require.NotContains(t, fields, "VERSION")
+
+	all := parseDesc(data, nil)
+	require.Equal(t, []string{"1.0"}, all["VERSION"])
+}

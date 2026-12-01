@@ -40,7 +40,7 @@ func BenchmarkParseDesc(b *testing.B) {
 	b.SetBytes(int64(len(data)))
 
 	for b.Loop() {
-		parseDesc(data)
+		parseDesc(data, nil)
 	}
 }
 
