@@ -10,7 +10,7 @@ import (
 	"github.com/samber/lo"
 )
 
-const ResourceFlatpak ResourceName = "flatpak"
+const ResourceFlatpak ResourceName = "Flatpak"
 
 var wantedFlatpak []string
 
@@ -133,13 +133,13 @@ func (f flatpak) SaveAsGo(wanted []string) error {
 
 	diff := lo.Without(installed, wanted...)
 	if len(diff) == 0 {
-		logSuccess("No new flatpak apps to save")
+		logSuccess(string(ResourceFlatpak))
 		return nil
 	}
 
 	if err := saveAsGoFile("flatpak.go", "Flatpak", diff); err != nil {
 		return err
 	}
-	logSuccess("flatpak apps saved", "file", "flatpak.go", "count", len(diff))
+	logSuccess(string(ResourceFlatpak), "file", "flatpak.go", "count", len(diff))
 	return nil
 }

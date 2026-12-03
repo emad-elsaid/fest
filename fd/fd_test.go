@@ -84,13 +84,13 @@ func TestSymlinksGlobAndNestedExcludes(t *testing.T) {
 	wanted := []string{
 		link("kept"),
 		link("logs/kept.txt"),
+		link("nested/build/output/one"),
+		link("nested/build/output/two"),
 	}
 
 	link("debug.log")
 	link("logs/trace.log")
 	link("build/output/excluded")
-	link("nested/build/output/excluded")
-	link("nested/build/output/kept")
 
 	links, err := Symlinks(root, []string{"*.log", "build/output"})
 	require.NoError(t, err)

@@ -237,11 +237,7 @@ func syncPackages(pm packageManager, wanted []string) error {
 	keep := getKeepPackages(wanted, deps)
 	toUninstall := unwantedResources(pm, installed, wanted, implicitWanted(pm), keep)
 	if len(toUninstall) == 0 {
-		if len(toInstall) == 0 && len(toMark) == 0 {
-			logSuccess(rn + ": up to date")
-		} else {
-			logSuccess(rn + ": synced")
-		}
+		logSuccess(rn)
 		return nil
 	}
 	slog.Info("Found unnecessary "+rn, "count", len(toUninstall), rn, toUninstall)
@@ -253,7 +249,7 @@ func syncPackages(pm packageManager, wanted []string) error {
 	if err := pm.Uninstall(toUninstall); err != nil {
 		return err
 	}
-	logSuccess(rn + ": cleaned up")
+	logSuccess(rn)
 	return nil
 }
 
@@ -278,15 +274,15 @@ func diffPackages(pm packageManager, wanted []string) error {
 	keep := getKeepPackages(wanted, deps)
 	toUninstall := unwantedResources(pm, installed, wanted, implicitWanted(pm), keep)
 	if len(toInstall) == 0 && len(toMark) == 0 && len(toUninstall) == 0 {
-		logSuccess(rn + ": no changes")
+		logSuccess(rn)
 		return nil
 	}
 
 	logInfoIf(len(toInstall) > 0, "Would install "+rn, "count", len(toInstall), "items", toInstall)
 	logInfoIf(len(toMark) > 0, "Would mark "+rn+" as explicit", "count", len(toMark), "items", toMark)
 
-	// Show detailed uninstall preview for system-files
-	if rn == "system-files" && len(toUninstall) > 0 {
+	// Show detailed uninstall preview for system files
+	if rn == string(ResourceSystemFiles) && len(toUninstall) > 0 {
 		if sf, ok := pm.(systemFiles); ok {
 			preview := sf.UninstallPreview(toUninstall)
 			for _, path := range toUninstall {

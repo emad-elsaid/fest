@@ -57,10 +57,8 @@ var dependencies = []dependency{
 	{Name: "flatpak", PackageName: "flatpak", Required: false},
 }
 
-// checkDependencies verifies all required dependencies are installed
-// and attempts to install missing ones where possible.
-// Returns an error if required dependencies cannot be installed.
-func checkDependencies() error {
+// checkDependencies verifies required dependencies, installing them when install is true.
+func checkDependencies(install bool) error {
 	var missing, optionalMissing []dependency
 
 	for _, dep := range dependencies {
@@ -79,11 +77,12 @@ func checkDependencies() error {
 	}
 
 	if len(missing) == 0 {
-		logSuccess("All required dependencies are installed")
 		return nil
 	}
 
-	slog.Info("Missing required dependencies", "count", len(missing))
+	if !install {
+		return fmt.Errorf("missing required dependencies: %s", strings.Join(depNames(missing), ", "))
+	}
 
 	if err := installDependencies(missing); err != nil {
 		return fmt.Errorf("failed to install dependencies: %w", err)

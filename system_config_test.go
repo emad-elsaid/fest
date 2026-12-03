@@ -170,7 +170,7 @@ func TestKeyboard_EmptyParametersHandled(t *testing.T) {
 			model:        "pc105",
 			variant:      "dvorak",
 			options:      "ctrl:nocaps",
-			expectedArgs: []string{"set-x11-keymap", "us", "pc105", "dvorak", "ctrl:nocaps"},
+			expectedArgs: []string{"set-x11-keymap", "--no-convert", "us", "pc105", "dvorak", "ctrl:nocaps"},
 		},
 		{
 			name:         "no model or variant",
@@ -178,7 +178,7 @@ func TestKeyboard_EmptyParametersHandled(t *testing.T) {
 			model:        "",
 			variant:      "",
 			options:      "ctrl:nocaps",
-			expectedArgs: []string{"set-x11-keymap", "us", "", "", "ctrl:nocaps"},
+			expectedArgs: []string{"set-x11-keymap", "--no-convert", "us", "", "", "ctrl:nocaps"},
 		},
 		{
 			name:         "model but no variant",
@@ -186,7 +186,7 @@ func TestKeyboard_EmptyParametersHandled(t *testing.T) {
 			model:        "pc105",
 			variant:      "",
 			options:      "ctrl:nocaps",
-			expectedArgs: []string{"set-x11-keymap", "us", "pc105", "", "ctrl:nocaps"},
+			expectedArgs: []string{"set-x11-keymap", "--no-convert", "us", "pc105", "", "ctrl:nocaps"},
 		},
 		{
 			name:         "only layout",
@@ -194,7 +194,7 @@ func TestKeyboard_EmptyParametersHandled(t *testing.T) {
 			model:        "",
 			variant:      "",
 			options:      "",
-			expectedArgs: []string{"set-x11-keymap", "us"},
+			expectedArgs: []string{"set-x11-keymap", "--no-convert", "us"},
 		},
 	}
 
@@ -204,7 +204,7 @@ func TestKeyboard_EmptyParametersHandled(t *testing.T) {
 			// It only adds non-empty parameters, but uses "" placeholders when needed
 
 			// Simulate the logic from Install()
-			x11Args := []string{"set-x11-keymap", tc.layout}
+			x11Args := []string{"set-x11-keymap", "--no-convert", tc.layout}
 
 			// Only add optional parameters if they're non-empty
 			if tc.model != "" {
@@ -273,62 +273,39 @@ func TestKeyboardConfigured(t *testing.T) {
 	}
 }
 
-// TestListInstalled_LocaleParsingCorrect verifies improved locale parsing
+// TestListInstalled_LocaleParsingCorrect verifies ListInstalled locale parsing.
 func TestListInstalled_LocaleParsingCorrect(t *testing.T) {
 	tests := []struct {
 		name          string
 		desiredLocale string
 		localectlOut  string
 		shouldMatch   bool
-		reason        string
 	}{
-		{
-			name:          "exact match works",
-			desiredLocale: "en_US.UTF-8",
-			localectlOut:  "   System Locale: LANG=en_US.UTF-8\n",
-			shouldMatch:   true,
-			reason:        "exact match in System Locale line",
-		},
-		{
-			name:          "substring false positive avoided",
-			desiredLocale: "en_US",
-			localectlOut:  "   System Locale: LANG=en_US.UTF-8\n",
-			shouldMatch:   false,
-			reason:        "en_US != en_US.UTF-8 (full field comparison)",
-		},
-		{
-			name:          "other lines ignored",
-			desiredLocale: "en_US.UTF-8",
-			localectlOut:  "   VC Keymap: us\n   X11 Layout: us\n   System Locale: LANG=de_DE.UTF-8\n",
-			shouldMatch:   false,
-			reason:        "should only check System Locale line",
-		},
+		{"exact match", "en_US.UTF-8", "   System Locale: LANG=en_US.UTF-8\n", true},
+		{"substring false positive", "en_US", "   System Locale: LANG=en_US.UTF-8\n", false},
+		{"other lines ignored", "en_US.UTF-8", "   VC Keymap: us\n   X11 Layout: us\n   System Locale: LANG=de_DE.UTF-8\n", false},
 	}
+
+	old := systemConfig
+	t.Cleanup(func() { systemConfig = old })
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			// FIXED: ListInstalled() now parses more carefully
-			// It looks for "System Locale:" line and extracts LANG= value properly
+			bin := t.TempDir()
+			writeFakeCommand(t, bin, "localectl", tc.localectlOut)
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			systemConfig = systemConfigType{Locale: tc.desiredLocale}
 
-			found := false
-			for _, line := range strings.Split(tc.localectlOut, "\n") {
-				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "System Locale:") || strings.Contains(line, "LANG=") {
-					if idx := strings.Index(line, "LANG="); idx != -1 {
-						langPart := line[idx+5:]
-						locale := strings.FieldsFunc(langPart, func(r rune) bool {
-							return r == ' ' || r == '\t' || r == ','
-						})[0]
-						if locale == tc.desiredLocale {
-							found = true
-							break
-						}
-					}
+			installed, err := systemConfigManager{}.ListInstalled()
+			require.NoError(t, err)
+
+			matched := false
+			for _, item := range installed {
+				if item == "locale:"+tc.desiredLocale {
+					matched = true
 				}
 			}
-
-			require.Equal(t, tc.shouldMatch, found,
-				"%s: expected match=%v, got=%v", tc.reason, tc.shouldMatch, found)
+			require.Equal(t, tc.shouldMatch, matched)
 		})
 	}
 }
@@ -526,4 +503,71 @@ func TestSystemConfigBugValidateTimezoneRejectsExistingIANAZones(t *testing.T) {
 				"validateTimezone() must accept existing IANA zone %q", zone)
 		})
 	}
+}
+
+func writeFakeCommand(t *testing.T, dir, name, out string) {
+	t.Helper()
+	output := filepath.Join(dir, name+".out")
+	require.NoError(t, os.WriteFile(output, []byte(out), 0o644))
+	script := "#!/bin/sh\ncat \"" + output + "\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755))
+}
+
+func TestSystemConfigNTPDisabledConverges(t *testing.T) {
+	bin := t.TempDir()
+	writeFakeCommand(t, bin, "timedatectl", "no\n")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	old := systemConfig
+	t.Cleanup(func() { systemConfig = old })
+	systemConfig = systemConfigType{Timezone: "UTC", NTP: false}
+
+	require.Contains(t, systemConfigManager{}.Wanted(), "ntp:disabled")
+	installed, err := systemConfigManager{}.ListInstalled()
+	require.NoError(t, err)
+	require.Contains(t, installed, "ntp:disabled")
+}
+
+func TestSystemConfigKeyboardComparesValues(t *testing.T) {
+	bin := t.TempDir()
+	writeFakeCommand(t, bin, "localectl", "   VC Keymap: us\n   X11 Layout: us\n")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	old := systemConfig
+	t.Cleanup(func() { systemConfig = old })
+	systemConfig = systemConfigType{Keymap: "de", Layout: "de"}
+
+	installed, err := systemConfigManager{}.ListInstalled()
+	require.NoError(t, err)
+	require.NotContains(t, installed, "keyboard:configured")
+}
+
+func TestSystemConfigLocaleGenFormConverges(t *testing.T) {
+	bin := t.TempDir()
+	writeFakeCommand(t, bin, "localectl", "   System Locale: LANG=en_US.UTF-8\n")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	old := systemConfig
+	t.Cleanup(func() { systemConfig = old })
+	systemConfig = systemConfigType{Locale: "en_US.UTF-8 UTF-8"}
+
+	installed, err := systemConfigManager{}.ListInstalled()
+	require.NoError(t, err)
+	require.Contains(t, installed, "locale:en_US.UTF-8 UTF-8")
+}
+
+func TestSystemConfigEmptyLangDoesNotPanic(t *testing.T) {
+	bin := t.TempDir()
+	writeFakeCommand(t, bin, "localectl", "   System Locale: LANG=\n")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	old := systemConfig
+	t.Cleanup(func() { systemConfig = old })
+	systemConfig = systemConfigType{Locale: "en_US.UTF-8"}
+
+	require.NotPanics(t, func() {
+		installed, err := systemConfigManager{}.ListInstalled()
+		require.NoError(t, err)
+		require.NotContains(t, installed, "locale:en_US.UTF-8")
+	})
 }

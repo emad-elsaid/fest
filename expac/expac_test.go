@@ -132,3 +132,20 @@ func TestParseDescFiltersFields(t *testing.T) {
 	all := parseDesc(data, nil)
 	require.Equal(t, []string{"1.0"}, all["VERSION"])
 }
+
+func TestDBPathSkipsUnreadableInclude(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a 0000 file")
+	}
+
+	dir := t.TempDir()
+	unreadable := filepath.Join(dir, "unreadable.conf")
+	require.NoError(t, os.WriteFile(unreadable, nil, 0o644))
+	require.NoError(t, os.Chmod(unreadable, 0))
+
+	confPath := filepath.Join(dir, "pacman.conf")
+	require.NoError(t, os.WriteFile(confPath,
+		[]byte("[options]\nDBPath = /custom/db\nInclude = "+unreadable+"\n"), 0o644))
+
+	require.Equal(t, "/custom/db", dbPath(confPath))
+}

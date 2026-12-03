@@ -50,7 +50,11 @@ func Main() {
 	stowDir := filepath.Join(dotfilesDir, "user")
 
 	// Check and install dependencies
-	checkFatal(checkDependencies(), "Dependency check failed")
+	if command == "diff" {
+		checkWarn(checkDependencies(false), "Dependency check failed")
+	} else {
+		checkFatal(checkDependencies(true), "Dependency check failed")
+	}
 
 	switch command {
 	case "apply":
@@ -103,18 +107,18 @@ Configuration:
 }
 
 // newSystemd creates a new systemd manager for the given resource type.
-func newSystemd(res ResourceName, unit, fn, file, msg string, user bool, wanted *[]string) *systemdManager {
+func newSystemd(res ResourceName, unit, fn, file string, user bool, wanted *[]string) *systemdManager {
 	return &systemdManager{
 		resource: res, unitType: unit, user: user, wanted: wanted,
-		funcName: fn, filename: file, successMsg: msg,
+		funcName: fn, filename: file,
 	}
 }
 
 // allManagers returns all package managers in the order they should be processed.
 func allManagers() []packageManager {
-	userServices := newSystemd(ResourceUserServices, "service", "Service", "services.go", "user services", true, &services)
+	userServices := newSystemd(ResourceUserServices, "service", "Service", "services.go", true, &services)
 	userServices.socketWanted = &sockets
-	sysServices := newSystemd(ResourceSystemServices, "service", "SystemService", "system_services.go", "system services", false, &systemServices)
+	sysServices := newSystemd(ResourceSystemServices, "service", "SystemService", "system_services.go", false, &systemServices)
 	sysServices.socketWanted = &systemSockets
 
 	return []packageManager{
@@ -128,11 +132,11 @@ func allManagers() []packageManager {
 		symlinks{},
 		systemFiles{},
 		userServices,
-		newSystemd(ResourceUserTimers, "timer", "Timer", "timers.go", "user timers", true, &timers),
-		newSystemd(ResourceUserSockets, "socket", "Socket", "sockets.go", "user sockets", true, &sockets),
+		newSystemd(ResourceUserTimers, "timer", "Timer", "timers.go", true, &timers),
+		newSystemd(ResourceUserSockets, "socket", "Socket", "sockets.go", true, &sockets),
 		sysServices,
-		newSystemd(ResourceSystemTimers, "timer", "SystemTimer", "system_timers.go", "system timers", false, &systemTimers),
-		newSystemd(ResourceSystemSockets, "socket", "SystemSocket", "system_sockets.go", "system sockets", false, &systemSockets),
+		newSystemd(ResourceSystemTimers, "timer", "SystemTimer", "system_timers.go", false, &systemTimers),
+		newSystemd(ResourceSystemSockets, "socket", "SystemSocket", "system_sockets.go", false, &systemSockets),
 	}
 }
 
@@ -152,7 +156,7 @@ func cmdDiff() {
 	wg.Wait()
 
 	executeCommandCallbacks(PhaseAfterDiff)
-	logSuccess("diff complete")
+	logSuccess("Diff complete")
 }
 
 // cmdUpdate upgrades installed resources to newer versions, skipping any that
@@ -171,7 +175,7 @@ func cmdUpdate() {
 	}
 
 	executeCommandCallbacks(PhaseAfterUpdate)
-	logSuccess("update complete")
+	logSuccess("Update complete")
 }
 
 // cmdSave saves the current system state as declarative Go code.

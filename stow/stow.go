@@ -530,6 +530,7 @@ type stower struct {
 	fs         *vfs
 	ignore     *ignoreMatcher
 	refoldDirs []string
+	removed    map[string]bool
 }
 
 func newStower(pkg string, opts Options) (*stower, error) {
@@ -544,12 +545,13 @@ func newStower(pkg string, opts Options) (*stower, error) {
 		return nil, err
 	}
 	return &stower{
-		pkg:    pkg,
-		pkgDir: pkgDir,
-		opts:   opts,
-		plan:   &Plan{},
-		fs:     &vfs{nodes: make(map[string]vnode)},
-		ignore: ignore,
+		pkg:     pkg,
+		pkgDir:  pkgDir,
+		opts:    opts,
+		plan:    &Plan{},
+		fs:      &vfs{nodes: make(map[string]vnode)},
+		ignore:  ignore,
+		removed: make(map[string]bool),
 	}, nil
 }
 
@@ -596,12 +598,28 @@ func nodeExists(path string) bool {
 	return err == nil
 }
 
+// nodeMissing reports whether path is gone or unresolvable.
+func nodeMissing(path string) bool {
+	_, err := os.Stat(path)
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, os.ErrNotExist) ||
+		errors.Is(err, syscall.ELOOP) ||
+		errors.Is(err, syscall.ENOTDIR)
+}
+
 func (s *stower) isOwnedByStow(target string) bool {
 	resolved, err := s.fs.readlinkResolved(target)
 	if err != nil {
 		return false
 	}
-	return pathInside(s.opts.StowDir, resolved)
+	return s.isStowPath(resolved)
+}
+
+// isStowPath reports whether p is inside the stow directory, excluding its root.
+func (s *stower) isStowPath(p string) bool {
+	return p != s.opts.StowDir && pathInside(s.opts.StowDir, p)
 }
 
 func (s *stower) pointsTo(target, srcPath string) bool {
@@ -658,6 +676,21 @@ func (s *stower) replaceLink(srcPath, dstPath string) {
 	s.addLink(srcPath, dstPath)
 }
 
+// addAbsoluteSymlinkConflict reports an absolute source symlink.
+func (s *stower) addAbsoluteSymlinkConflict(srcPath, dstPath, relPath string) bool {
+	info, err := os.Lstat(srcPath)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	raw, err := os.Readlink(srcPath)
+	if err != nil || !filepath.IsAbs(raw) {
+		return false
+	}
+	s.addConflict(srcPath, dstPath, relPath,
+		fmt.Sprintf("source is an absolute symlink %s => %s", srcPath, raw))
+	return true
+}
+
 func (s *stower) addConflict(srcPath, dstPath, relPath, reason string) {
 	s.plan.Conflicts = append(s.plan.Conflicts, Conflict{
 		RelPath:    relPath,
@@ -695,14 +728,8 @@ func (s *stower) stowDir(srcDir, dstDir, relDir string) error {
 			return err
 		}
 
-		// Absolute symlinks are host-specific and cannot be unstowed, so GNU
-		// Stow refuses to stow them.
-		if info.Mode()&os.ModeSymlink != 0 {
-			if raw, err := os.Readlink(srcPath); err == nil && filepath.IsAbs(raw) {
-				s.addConflict(srcPath, dstPath, relPath,
-					fmt.Sprintf("source is an absolute symlink %s => %s", srcPath, raw))
-				continue
-			}
+		if s.addAbsoluteSymlinkConflict(srcPath, dstPath, relPath) {
+			continue
 		}
 
 		isDir := info.IsDir()
@@ -798,7 +825,7 @@ func (s *stower) stowOverLink(srcPath, dstPath, relPath string, srcIsDir bool) e
 	}
 
 	// A link pointing at a path that no longer exists is stale; replace it.
-	if !nodeExists(resolved) {
+	if nodeMissing(resolved) {
 		s.replaceLink(srcPath, dstPath)
 		return nil
 	}
@@ -840,7 +867,12 @@ func (s *stower) planUnfold(dstPath, existingSrcDir, relPath string) error {
 		if s.excluded(childRel) {
 			continue
 		}
-		s.addLink(filepath.Join(existingSrcDir, name), filepath.Join(dstPath, name))
+		srcPath := filepath.Join(existingSrcDir, name)
+		dstPath := filepath.Join(dstPath, name)
+		if s.addAbsoluteSymlinkConflict(srcPath, dstPath, childRel) {
+			continue
+		}
+		s.addLink(srcPath, dstPath)
 	}
 	return nil
 }
@@ -884,6 +916,7 @@ func (s *stower) unstowDir(srcDir, dstDir, relDir string) error {
 					Kind:   ActionRemove,
 					Target: dstPath,
 				})
+				s.removed[filepath.Clean(dstPath)] = true
 			}
 			continue
 		}
@@ -895,7 +928,42 @@ func (s *stower) unstowDir(srcDir, dstDir, relDir string) error {
 			s.refoldDirs = append(s.refoldDirs, dstPath)
 		}
 	}
+
+	s.cleanupInvalidLinks(dstDir, relDir)
 	return nil
+}
+
+// cleanupInvalidLinks removes dangling symlinks into the stow directory.
+func (s *stower) cleanupInvalidLinks(dir, relDir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		link := filepath.Join(dir, entry.Name())
+		if s.removed[filepath.Clean(link)] {
+			continue
+		}
+		relPath := entry.Name()
+		if relDir != "" {
+			relPath = filepath.Join(relDir, entry.Name())
+		}
+		if s.excluded(relPath) {
+			continue
+		}
+		resolved, err := s.fs.readlinkResolved(link)
+		if err != nil || !s.isStowPath(resolved) || !pathInside(s.pkgDir, resolved) {
+			continue
+		}
+		if !nodeMissing(resolved) {
+			continue
+		}
+		s.plan.Actions = append(s.plan.Actions, Action{Kind: ActionRemove, Target: link})
+		s.removed[filepath.Clean(link)] = true
+	}
 }
 
 // refold replaces dir with a single symlink to its sole source directory when
@@ -916,7 +984,10 @@ func (s *stower) refold(dir string) error {
 			return nil
 		}
 		resolved, err := resolveLinkFromDisk(target)
-		if err != nil || !pathInside(s.opts.StowDir, resolved) {
+		if err != nil || !s.isStowPath(resolved) {
+			return nil
+		}
+		if !nodeExists(resolved) {
 			return nil
 		}
 		if parent := filepath.Dir(resolved); srcDir == "" {
@@ -924,6 +995,10 @@ func (s *stower) refold(dir string) error {
 		} else if srcDir != parent {
 			return nil
 		}
+	}
+
+	if !s.isStowPath(srcDir) {
+		return nil
 	}
 
 	rel, err := filepath.Rel(filepath.Dir(dir), srcDir)

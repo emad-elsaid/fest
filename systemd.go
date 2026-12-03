@@ -8,12 +8,12 @@ import (
 )
 
 const (
-	ResourceSystemServices ResourceName = "system services"
-	ResourceSystemTimers   ResourceName = "system timers"
-	ResourceSystemSockets  ResourceName = "system sockets"
-	ResourceUserServices   ResourceName = "user services"
-	ResourceUserTimers     ResourceName = "user timers"
-	ResourceUserSockets    ResourceName = "user sockets"
+	ResourceSystemServices ResourceName = "System services"
+	ResourceSystemTimers   ResourceName = "System timers"
+	ResourceSystemSockets  ResourceName = "System sockets"
+	ResourceUserServices   ResourceName = "User services"
+	ResourceUserTimers     ResourceName = "User timers"
+	ResourceUserSockets    ResourceName = "User sockets"
 )
 
 var (
@@ -70,16 +70,13 @@ func Timer(tmrs ...string) { addUnique(&timers, tmrs...) }
 func Socket(socks ...string) { addUnique(&sockets, socks...) }
 
 type systemdManager struct {
-	resource        ResourceName
-	unitType        string
-	user            bool
-	wanted          *[]string
-	funcName        string
-	filename        string
-	successMsg      string
-	cachedInstalled []string
-	cached          bool
-	socketWanted    *[]string
+	resource     ResourceName
+	unitType     string
+	user         bool
+	wanted       *[]string
+	funcName     string
+	filename     string
+	socketWanted *[]string
 }
 
 func (s systemdManager) ResourceName() string         { return string(s.resource) }
@@ -87,24 +84,13 @@ func (s systemdManager) Wanted() []string             { return *s.wanted }
 func (s systemdManager) Match(want, have string) bool { return want == have }
 
 func (s *systemdManager) ListInstalled() ([]string, error) {
-	if s.cached {
-		return s.cachedInstalled, nil
-	}
-	units, err := listSystemdUnits(s.unitType, s.user)
-	if err == nil {
-		s.cachedInstalled = units
-		s.cached = true
-	}
-	return units, err
+	return listSystemdUnits(s.unitType, s.user)
 }
 
 func (s *systemdManager) ListExplicit() ([]string, error) { return s.ListInstalled() }
 
-// invalidate clears the memoized installed list after a mutation so subsequent
-// reads reflect the change.
+// invalidate clears the shared unit list after a mutation.
 func (s *systemdManager) invalidate() {
-	s.cachedInstalled = nil
-	s.cached = false
 	systemdUnitCaches[s.user].invalidate()
 }
 
@@ -172,14 +158,14 @@ func (s *systemdManager) SaveAsGo(wanted []string) error {
 	diff := lo.Without(installed, wanted...)
 	diff = lo.Without(diff, s.ImplicitWanted()...)
 	if len(diff) == 0 {
-		logSuccess("No new " + s.successMsg + " to save")
+		logSuccess(s.ResourceName())
 		return nil
 	}
 
 	if err := saveAsGoFile(s.filename, s.funcName, diff); err != nil {
 		return err
 	}
-	logSuccess(s.successMsg+" saved", "file", s.filename, "count", len(diff))
+	logSuccess(s.ResourceName(), "file", s.filename, "count", len(diff))
 	return nil
 }
 

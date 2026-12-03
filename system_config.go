@@ -44,6 +44,14 @@ func validateLocale(locale string) error {
 	return nil
 }
 
+// firstWord returns the first whitespace-separated word.
+func firstWord(s string) string {
+	if fields := strings.Fields(s); len(fields) > 0 {
+		return fields[0]
+	}
+	return ""
+}
+
 // validateTimezone ensures timezone is valid by checking if it exists
 func validateTimezone(timezone string) error {
 	if timezone == "" {
@@ -108,9 +116,11 @@ func Keyboard(keymap, layout, model, variant, options string) {
 	systemConfig.Options = options
 }
 
+const ResourceSystemConfig ResourceName = "System config"
+
 type systemConfigManager struct{}
 
-func (s systemConfigManager) ResourceName() string { return "system-config" }
+func (s systemConfigManager) ResourceName() string { return string(ResourceSystemConfig) }
 func (s systemConfigManager) Wanted() []string {
 	var wanted []string
 	if systemConfig.Timezone != "" {
@@ -143,34 +153,36 @@ func (s systemConfigManager) ListInstalled() ([]string, error) {
 	}
 
 	// Check NTP
-	if systemConfig.NTP {
+	if systemConfig.NTP || systemConfig.Timezone != "" {
+		want, state := "no", "ntp:disabled"
+		if systemConfig.NTP {
+			want, state = "yes", "ntp:enabled"
+		}
 		output, err := types.Cmd("timedatectl", "show", "-p", "NTP", "--value").StdoutErr()
-		if err == nil && strings.TrimSpace(output) == "yes" {
-			installed = append(installed, "ntp:enabled")
+		if err == nil && strings.TrimSpace(output) == want {
+			installed = append(installed, state)
 		}
 	}
 
-	// Check locale
+	// Check locale and keyboard from one localectl call.
+	var localectl string
+	if systemConfig.Locale != "" || systemConfig.Keymap != "" || systemConfig.Layout != "" {
+		localectl, _ = types.Cmd("localectl", "status").StdoutErr()
+	}
+
 	if systemConfig.Locale != "" {
-		output, err := types.Cmd("localectl", "status").StdoutErr()
-		if err == nil {
-			// Parse locale more carefully - look for the actual System Locale line
-			for _, line := range strings.Split(output, "\n") {
-				line = strings.TrimSpace(line)
-				// Look for lines like: "System Locale: LANG=en_US.UTF-8"
-				if strings.HasPrefix(line, "System Locale:") || strings.Contains(line, "LANG=") {
-					// Extract the LANG value
-					if idx := strings.Index(line, "LANG="); idx != -1 {
-						// Get everything after LANG=
-						langPart := line[idx+5:]
-						// Extract just the locale value (stop at whitespace or comma)
-						locale := strings.FieldsFunc(langPart, func(r rune) bool {
-							return r == ' ' || r == '\t' || r == ','
-						})[0]
-						if locale == systemConfig.Locale {
-							installed = append(installed, "locale:"+systemConfig.Locale)
-							break
-						}
+		wantLocale := firstWord(systemConfig.Locale)
+		for _, line := range strings.Split(localectl, "\n") {
+			line = strings.TrimSpace(line)
+			if strings.Contains(line, "LANG=") {
+				if idx := strings.Index(line, "LANG="); idx != -1 {
+					langPart := line[idx+5:]
+					fields := strings.FieldsFunc(langPart, func(r rune) bool {
+						return r == ' ' || r == '\t' || r == ','
+					})
+					if len(fields) > 0 && fields[0] == wantLocale {
+						installed = append(installed, "locale:"+systemConfig.Locale)
+						break
 					}
 				}
 			}
@@ -181,8 +193,7 @@ func (s systemConfigManager) ListInstalled() ([]string, error) {
 	// "X11 Layout: (unset)" when nothing is configured, so the mere presence of
 	// the labels must not count as configured.
 	if systemConfig.Keymap != "" || systemConfig.Layout != "" {
-		output, err := types.Cmd("localectl", "status").StdoutErr()
-		if err == nil && keyboardConfigured(output) {
+		if keyboardConfigured(localectl) {
 			installed = append(installed, "keyboard:configured")
 		}
 	}
@@ -207,8 +218,8 @@ func keyboardConfigured(status string) bool {
 	}
 
 	isSet := func(v string) bool { return v != "" && v != "(unset)" }
-	return (systemConfig.Keymap == "" || isSet(keymap)) &&
-		(systemConfig.Layout == "" || isSet(layout))
+	return (systemConfig.Keymap == "" || (isSet(keymap) && keymap == systemConfig.Keymap)) &&
+		(systemConfig.Layout == "" || (isSet(layout) && layout == systemConfig.Layout))
 }
 
 func (s systemConfigManager) ListExplicit() ([]string, error) { return s.ListInstalled() }
@@ -255,7 +266,7 @@ func (s systemConfigManager) Install(configs []string) error {
 			if err := types.Sudo("locale-gen").Interactive().Error(); err != nil {
 				return err
 			}
-			if err := types.Sudo("localectl", "set-locale", "LANG="+parts[1]).Interactive().Error(); err != nil {
+			if err := types.Sudo("localectl", "set-locale", "LANG="+firstWord(parts[1])).Interactive().Error(); err != nil {
 				return err
 			}
 		case "keyboard":
@@ -270,9 +281,11 @@ func (s systemConfigManager) Install(configs []string) error {
 				return err
 			}
 
-			// Set X11 keyboard layout if specified
+			// Set X11 keyboard layout if specified. --no-convert keeps localectl
+			// from deriving a console keymap from the X11 layout, which would
+			// overwrite the keymap set above (e.g. "us,ara" -> "ara").
 			if systemConfig.Layout != "" {
-				x11Args := []string{"set-x11-keymap", systemConfig.Layout}
+				x11Args := []string{"set-x11-keymap", "--no-convert", systemConfig.Layout}
 				// Only add optional parameters if they're non-empty
 				if systemConfig.Model != "" {
 					x11Args = append(x11Args, systemConfig.Model)

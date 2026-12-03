@@ -236,14 +236,14 @@ func (g goPackages) SaveAsGo(wanted []string) error {
 
 	diff := subtract(g, installed, wanted)
 	if len(diff) == 0 {
-		logSuccess("No new go packages to save")
+		logSuccess(string(ResourceGoPackages))
 		return nil
 	}
 
 	if err := saveAsGoFile("go_packages.go", "GoPackage", diff); err != nil {
 		return err
 	}
-	logSuccess("go packages saved", "file", "go_packages.go", "count", len(diff))
+	logSuccess(string(ResourceGoPackages), "file", "go_packages.go", "count", len(diff))
 	return nil
 }
 

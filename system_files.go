@@ -49,8 +49,7 @@ func readFileWithSudo(path string) ([]byte, error) {
 
 // listSystemDirFiles returns all files in the system files directories and their target paths
 func listSystemDirFiles() (map[string]string, error) {
-	files := make(map[string]string)             // srcPath -> targetPath
-	targetToSources := make(map[string][]string) // targetPath -> []srcPath (for collision detection)
+	targetToSources := make(map[string][]string)
 
 	for _, systemFilesDir := range systemFilesDirs {
 		if systemFilesDir == "" {
@@ -65,42 +64,37 @@ func listSystemDirFiles() (map[string]string, error) {
 				return nil
 			}
 
-			// Get relative path from systemFilesDir
 			relPath, err := filepath.Rel(systemFilesDir, path)
 			if err != nil {
 				return err
 			}
 
-			// Target path is / + relPath
-			targetPath := "/" + relPath
-
-			// Track potential collision
-			targetToSources[targetPath] = append(targetToSources[targetPath], path)
-
-			// Later directories override earlier ones if same target path
-			files[path] = targetPath
+			targetToSources["/"+relPath] = append(targetToSources["/"+relPath], path)
 			return nil
 		})
 
 		if err != nil {
-			return files, err
+			return map[string]string{}, err
 		}
 	}
 
-	// Warn about collisions
+	files := make(map[string]string, len(targetToSources))
 	for target, sources := range targetToSources {
 		if len(sources) > 1 {
 			slog.Warn("Multiple source files target same destination (last one wins)",
 				"target", target, "sources", sources)
 		}
+		files[sources[len(sources)-1]] = target
 	}
 
 	return files, nil
 }
 
+const ResourceSystemFiles ResourceName = "System files"
+
 type systemFiles struct{}
 
-func (s systemFiles) ResourceName() string { return "system-files" }
+func (s systemFiles) ResourceName() string { return string(ResourceSystemFiles) }
 func (s systemFiles) Wanted() []string {
 	dirFiles, err := listSystemDirFiles()
 	if err != nil {
@@ -210,9 +204,18 @@ func (s systemFiles) Install(ops []string) error {
 			return fmt.Errorf("failed to read source file %s: %w", srcPath, err)
 		}
 
+		targetInfo, targetErr := os.Stat(targetPath)
+		perm := srcInfo.Mode().Perm()
+		if targetErr == nil && targetInfo.Mode().IsRegular() {
+			perm = targetInfo.Mode().Perm()
+		}
+
 		// Track state before modification
 
 		entry, tracked := state.Files[targetPath]
+		if tracked && entry.OriginalMode != 0 && targetErr != nil {
+			perm = os.FileMode(entry.OriginalMode)
+		}
 		if !tracked {
 			// First time managing this file
 			entry = fileState{}
@@ -220,8 +223,16 @@ func (s systemFiles) Install(ops []string) error {
 				// File exists - backup it
 				entry.OriginalExists = true
 				entry.OriginalHash = hashBytes(currentContent)
-				if backupPath, backupErr := backupFile(targetPath, currentContent); backupErr == nil {
+				entry.OriginalMode = uint32(perm)
+				if backupPath, backupErr := backupFile(targetPath, currentContent, perm); backupErr == nil {
 					entry.BackupPath = backupPath
+					backupAbs := filepath.Join(stateDir(), backupPath)
+					if info, err := os.Stat(backupAbs); err == nil {
+						entry.OriginalMode = uint32(info.Mode().Perm())
+					}
+					if stored, err := os.ReadFile(backupAbs); err == nil {
+						entry.OriginalHash = hashBytes(stored)
+					}
 				} else {
 					slog.Warn("Failed to backup", "path", targetPath, "error", backupErr)
 				}
@@ -238,8 +249,14 @@ func (s systemFiles) Install(ops []string) error {
 					case "backup":
 						extBackup := targetPath[1:] + ".external.backup"
 						extPath := filepath.Join(backupsDir(), extBackup)
-						os.MkdirAll(filepath.Dir(extPath), 0755)
-						os.WriteFile(extPath, currentContent, 0644)
+						if err := os.MkdirAll(filepath.Dir(extPath), 0755); err != nil {
+							slog.Warn("Failed to create backup dir", "path", extPath, "error", err)
+							continue
+						}
+						if err := writeFileMode(extPath, currentContent, 0o600); err != nil {
+							slog.Warn("Failed to back up external changes", "path", extPath, "error", err)
+							continue
+						}
 						slog.Info("Backed up external changes", "path", extPath)
 					}
 				}
@@ -248,7 +265,6 @@ func (s systemFiles) Install(ops []string) error {
 
 		// Create parent directories
 		slog.Debug("Copying " + srcPath + " → " + targetPath)
-		perm := fmt.Sprintf("%o", srcInfo.Mode().Perm())
 		dir := filepath.Dir(targetPath)
 
 		if err := os.MkdirAll(dir, 0755); err != nil {
@@ -259,7 +275,7 @@ func (s systemFiles) Install(ops []string) error {
 				return fmt.Errorf("failed to create parent dir %s: %w", dir, err)
 			}
 		}
-		if err := types.Sudo("install", "-m", perm, srcPath, targetPath).Error(); err != nil {
+		if err := types.Sudo("install", "-m", fmt.Sprintf("%04o", perm), srcPath, targetPath).Error(); err != nil {
 			return fmt.Errorf("failed to install %s: %w", targetPath, err)
 		}
 
@@ -311,7 +327,7 @@ func (s systemFiles) Uninstall(ops []string) error {
 
 		if entry.OriginalExists && entry.BackupPath != "" {
 			// Restore original
-			if err := restoreFile(targetPath, entry.BackupPath); err != nil {
+			if err := restoreFile(targetPath, entry.BackupPath, os.FileMode(entry.OriginalMode)); err != nil {
 				slog.Warn("Failed to restore", "path", targetPath, "error", err)
 				continue
 			}

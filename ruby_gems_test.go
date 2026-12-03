@@ -1,6 +1,8 @@
 package fest
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -217,15 +219,7 @@ func TestCompareVer_EdgeCases(t *testing.T) {
 	}
 }
 
-// RubyGemsBugNativePlatformMatch verifies that a wanted gem still matches the
-// installed entry for a native (non-ruby) gem.
-//
-// listGemsRuby deliberately prints "name@version platform" for native gems
-// (e.g. "nokogiri@1.15.4 x86_64-linux"), and that whole line is handed to Match
-// as the "have" value. Match never strips the platform suffix, so the version
-// it compares is "1.15.4 x86_64-linux" instead of "1.15.4". A pinned native gem
-// therefore never matches, and compareVer's string fallback (go-version rejects
-// the malformed version) makes min-version constraints wrong too.
+// TestRubyGemsBugNativePlatformMatch guards platform-suffix matching for native gems.
 func TestRubyGemsBugNativePlatformMatch(t *testing.T) {
 	r := rubyGems{}
 
@@ -240,4 +234,66 @@ func TestRubyGemsBugNativePlatformMatch(t *testing.T) {
 			r.Match("nokogiri@>=1.9", "nokogiri@1.10.0 x86_64-linux"),
 			">=1.9 must be satisfied by an installed 1.10.0 native build")
 	})
+
+	t.Run("platform on the wanted side matches", func(t *testing.T) {
+		require.True(t,
+			r.Match("nokogiri@1.15.4 x86_64-linux", "nokogiri@1.15.4 x86_64-linux"),
+			"a spec saved with the platform suffix must match its installed entry")
+	})
+}
+
+func TestRubyGemsSaveDropsPlatform(t *testing.T) {
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "ruby"),
+		[]byte("#!/bin/sh\necho 'nokogiri@1.15.4 x86_64-linux'\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	rubyListCache.invalidate()
+	t.Cleanup(rubyListCache.invalidate)
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, rubyGems{}.SaveAsGo(nil))
+
+	data, err := os.ReadFile(filepath.Join(dir, "save_ruby_gems.go"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "nokogiri@1.15.4")
+	require.NotContains(t, string(data), "x86_64")
+}
+
+func TestRubyGemsUninstallPassesVersion(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "gem.log")
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gem"),
+		[]byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$GEM_LOG\"\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GEM_LOG", log)
+
+	require.NoError(t, rubyGems{}.Uninstall([]string{"nokogiri@1.15.4 x86_64-linux"}))
+
+	data, err := os.ReadFile(log)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "--version\n1.15.4")
+}
+
+func TestRubyGemsSpacedConstraint(t *testing.T) {
+	require.True(t, rubyGems{}.Match("puma@~> 5.0", "puma@5.1.0"))
+}
+
+func TestRubyGemsInstallVersions(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "gem.log")
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "gem"),
+		[]byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$GEM_LOG\"\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GEM_LOG", log)
+
+	for _, tc := range []struct{ gem, version string }{
+		{"nokogiri@1.15.4 x86_64-linux", "1.15.4"},
+		{"puma@~> 5.0", "~> 5.0"},
+	} {
+		require.NoError(t, rubyGems{}.Install([]string{tc.gem}))
+		data, err := os.ReadFile(log)
+		require.NoError(t, err)
+		require.Contains(t, string(data), "--version\n"+tc.version)
+	}
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/emad-elsaid/types"
 )
 
-const ResourceNpmPackages ResourceName = "npm packages"
+const ResourceNpmPackages ResourceName = "NPM packages"
 
 var (
 	wantedNpmPackages []string
@@ -387,13 +387,13 @@ func (n npmPackages) SaveAsGo(wanted []string) error {
 
 	diff := subtract(n, installed, wanted)
 	if len(diff) == 0 {
-		logSuccess("No new npm packages to save")
+		logSuccess(string(ResourceNpmPackages))
 		return nil
 	}
 
 	if err := saveAsGoFile("npm_packages.go", "NpmPackage", diff); err != nil {
 		return err
 	}
-	logSuccess("npm packages saved", "file", "npm_packages.go", "count", len(diff))
+	logSuccess(string(ResourceNpmPackages), "file", "npm_packages.go", "count", len(diff))
 	return nil
 }

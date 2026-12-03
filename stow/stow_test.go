@@ -945,3 +945,104 @@ func TestStowExecuteError(t *testing.T) {
 	_, err := Stow("user", Options{StowDir: stowDir, TargetDir: targetDir})
 	require.Error(t, err)
 }
+
+func TestStowRejectsLinkToStowRoot(t *testing.T) {
+	stowDir, targetDir := setupStowTest(t)
+	writeFile(t, filepath.Join(stowDir, "pkg", ".bashrc"), "bashrc")
+	require.NoError(t, os.Symlink(stowDir, filepath.Join(targetDir, ".bashrc")))
+
+	plan, err := PlanStow("pkg", Options{
+		StowDir:   stowDir,
+		TargetDir: targetDir,
+		Override:  []*regexp.Regexp{regexp.MustCompile(".*")},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, plan.Conflicts)
+	require.Empty(t, plan.Actions)
+}
+
+func TestUnstowDoesNotFoldToStowRoot(t *testing.T) {
+	stowDir, targetDir := setupStowTest(t)
+	writeFile(t, filepath.Join(stowDir, "pkg", ".config", "real"), "real")
+	require.NoError(t, os.MkdirAll(filepath.Join(targetDir, ".config"), 0755))
+	require.NoError(t, os.Symlink(
+		filepath.Join(stowDir, "pkg", ".config", "real"),
+		filepath.Join(targetDir, ".config", "real")))
+	require.NoError(t, os.Symlink(stowDir, filepath.Join(targetDir, ".config", "other")))
+
+	_, err := Unstow("pkg", Options{StowDir: stowDir, TargetDir: targetDir})
+	require.NoError(t, err)
+
+	info, err := os.Lstat(filepath.Join(targetDir, ".config"))
+	require.NoError(t, err)
+	require.True(t, info.IsDir(), "must not fold to a link outside the stow dir")
+}
+
+func TestStowUnfoldRejectsAbsoluteSymlink(t *testing.T) {
+	stowDir, targetDir := setupStowTest(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(stowDir, "pkg1", ".config", "app"), 0755))
+	require.NoError(t, os.Symlink("/etc/hostname",
+		filepath.Join(stowDir, "pkg1", ".config", "app", "abs")))
+	writeFile(t, filepath.Join(stowDir, "pkg2", ".config", "app", "conf"), "conf")
+
+	_, err := Stow("pkg1", Options{StowDir: stowDir, TargetDir: targetDir})
+	require.NoError(t, err)
+
+	plan, err := Stow("pkg2", Options{StowDir: stowDir, TargetDir: targetDir})
+	require.Error(t, err)
+	require.NotEmpty(t, plan.Conflicts)
+	require.Contains(t, plan.Conflicts[0].Reason, "absolute symlink")
+}
+
+func TestUnstowRemovesStaleStowLinks(t *testing.T) {
+	stowDir, targetDir := setupStowTest(t)
+	writeFile(t, filepath.Join(stowDir, "pkg", ".bashrc"), "bashrc")
+	require.NoError(t, os.Symlink(
+		filepath.Join(stowDir, "pkg", ".bashrc"), filepath.Join(targetDir, ".bashrc")))
+	require.NoError(t, os.Symlink(
+		filepath.Join(stowDir, "pkg", "gone"), filepath.Join(targetDir, ".stale")))
+
+	_, err := Unstow("pkg", Options{StowDir: stowDir, TargetDir: targetDir})
+	require.NoError(t, err)
+
+	_, err = os.Lstat(filepath.Join(targetDir, ".bashrc"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = os.Lstat(filepath.Join(targetDir, ".stale"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestUnstowKeepsOtherPackageStaleLinks(t *testing.T) {
+	stowDir, targetDir := setupStowTest(t)
+	writeFile(t, filepath.Join(stowDir, "a", ".bashrc"), "bashrc")
+	require.NoError(t, os.Symlink(
+		filepath.Join(stowDir, "b", "gone"), filepath.Join(targetDir, ".staleB")))
+
+	_, err := Unstow("a", Options{StowDir: stowDir, TargetDir: targetDir})
+	require.NoError(t, err)
+
+	_, err = os.Lstat(filepath.Join(targetDir, ".staleB"))
+	require.NoError(t, err, "another package's stale link must be left alone")
+}
+
+func TestUnstowKeepsUnreadableTargetLinks(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+
+	stowDir, targetDir := setupStowTest(t)
+	locked := filepath.Join(stowDir, "a", "locked")
+	require.NoError(t, os.MkdirAll(locked, 0o755))
+	target := filepath.Join(locked, "target")
+	writeFile(t, target, "target")
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	link := filepath.Join(targetDir, ".live")
+	require.NoError(t, os.Symlink(target, link))
+
+	_, err := Unstow("a", Options{StowDir: stowDir, TargetDir: targetDir})
+	require.NoError(t, err)
+
+	_, err = os.Lstat(link)
+	require.NoError(t, err, "an unreadable target is not a stale link")
+}

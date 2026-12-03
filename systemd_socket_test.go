@@ -11,7 +11,7 @@ import (
 // optional socket list, used to exercise ImplicitWanted behaviour.
 func socketManager(unitType string, user bool, socketWanted *[]string) *systemdManager {
 	mgr := newSystemd(
-		ResourceName("test "+unitType), unitType, "F", "f.go", unitType, false, &[]string{},
+		ResourceName("test "+unitType), unitType, "F", "f.go", false, &[]string{},
 	)
 	mgr.user = user
 	mgr.socketWanted = socketWanted

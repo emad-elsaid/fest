@@ -178,7 +178,7 @@ func TestCheckDependencies_AllOptionalMissing(t *testing.T) {
 	defer func() { dependencies = originalDeps }()
 
 	// Should not error when only optional dependencies are missing
-	err := checkDependencies()
+	err := checkDependencies(true)
 
 	require.NoError(t, err, "checkDependencies should not error when only optional deps missing")
 }
@@ -217,4 +217,28 @@ func TestDependenciesBugIsInstalledRequiresExternalWhich(t *testing.T) {
 	dep := dependency{Name: "DependenciesBugPresentTool", Required: true}
 	require.True(t, isInstalled(dep),
 		"a command that is present in PATH must be reported as installed, even when the external `which` helper is unavailable")
+}
+
+func TestCheckDependenciesReadOnlyDoesNotInstall(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "pacman.log")
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "pacman"),
+		[]byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$PACMAN_LOG\"\nexit 0\n"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "sudo"),
+		[]byte("#!/bin/sh\nexec \"$@\"\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PACMAN_LOG", log)
+
+	original := dependencies
+	defer func() { dependencies = original }()
+	dependencies = []dependency{{
+		Name:        "nonexistent-required-xyz",
+		PackageName: "nonexistent-pkg-xyz",
+		Required:    true,
+	}}
+
+	require.Error(t, checkDependencies(false))
+
+	_, err := os.Stat(log)
+	require.ErrorIs(t, err, os.ErrNotExist, "read-only check must not install")
 }

@@ -274,7 +274,7 @@ func TestSaveAsGo_LogicCorrect(t *testing.T) {
 func TestUserGroups_BasicFunctionality(t *testing.T) {
 	u := userGroups{}
 
-	require.Equal(t, "user groups", u.ResourceName())
+	require.Equal(t, "User groups", u.ResourceName())
 	require.True(t, u.Match("docker", "docker"))
 	require.False(t, u.Match("docker", "wheel"))
 

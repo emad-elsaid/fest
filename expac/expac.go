@@ -74,7 +74,7 @@ func readConfig(path string, depth int) (string, error) {
 			for _, match := range matches {
 				included, err := readConfig(match, depth+1)
 				if err != nil {
-					return "", err
+					continue
 				}
 
 				expanded.WriteString(included)

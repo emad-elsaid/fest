@@ -9,12 +9,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/emad-elsaid/fest/fd"
 	"github.com/emad-elsaid/types"
 )
 
-const ResourceBrokenSymlinks ResourceName = "broken symlinks"
+const ResourceBrokenSymlinks ResourceName = "Broken symlinks"
 
 var ignoreFiles = []string{
 	"SingletonCookie",
@@ -126,11 +127,15 @@ func isIgnoredLink(link string) bool {
 	return slices.Contains(ignoreFiles, filepath.Base(link))
 }
 
-// isBrokenLink reports whether the link's target cannot be resolved, for any
-// reason (ENOENT, ELOOP, ENOTDIR, EACCES, ...).
+// isBrokenLink reports whether the link target is missing or unresolvable.
 func isBrokenLink(link string) bool {
 	_, err := os.Stat(link)
-	return err != nil
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, os.ErrNotExist) ||
+		errors.Is(err, syscall.ELOOP) ||
+		errors.Is(err, syscall.ENOTDIR)
 }
 
 func (u symlinks) ListInstalled() ([]string, error) {

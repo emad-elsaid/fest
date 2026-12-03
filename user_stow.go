@@ -81,11 +81,11 @@ func (u userStow) Apply() error {
 	}
 
 	if len(plan.Actions) == 0 {
-		logSuccess("dotfiles: up to date")
+		logSuccess("Dotfiles")
 		return nil
 	}
 
-	logSuccess("dotfiles: applied")
+	logSuccess("Dotfiles")
 	return nil
 }
 
@@ -108,11 +108,11 @@ func (u userStow) Save() error {
 	}
 
 	if len(plan.Actions) == 0 {
-		logSuccess("dotfiles: up to date")
+		logSuccess("Dotfiles")
 		return nil
 	}
 
-	logSuccess("dotfiles: adopted")
+	logSuccess("Dotfiles")
 	return nil
 }
 
@@ -136,7 +136,7 @@ func (u userStow) Diff() error {
 	}
 
 	if len(plan.Actions) == 0 && len(plan.Conflicts) == 0 {
-		logSuccess("dotfiles: no changes")
+		logSuccess("Dotfiles")
 	}
 	return nil
 }

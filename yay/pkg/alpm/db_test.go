@@ -153,3 +153,12 @@ func TestFindGroupPkgsDeduplicates(t *testing.T) {
 	require.Len(t, pkgs, 1)
 	require.Equal(t, "first", pkgs[0].DB().Name())
 }
+
+func TestDBSearchInvalidUTF8DoesNotPanic(t *testing.T) {
+	db := NewDB("repo")
+	db.Add(NewPackage(PackageData{Name: "cafe", Version: "1.0-1"}))
+
+	require.NotPanics(t, func() {
+		require.Empty(t, db.Search([]string{"caf\xe9"}).Slice())
+	})
+}

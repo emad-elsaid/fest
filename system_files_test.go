@@ -38,12 +38,11 @@ func TestSystemFilesDir_DuplicateDirectoriesDeduped(t *testing.T) {
 	require.Contains(t, systemFilesDirs, "other")
 }
 
-// TestListSystemDirFiles_OverwriteCollisionWarning tests that collisions are now warned about
-func TestListSystemDirFiles_OverwriteCollisionWarning(t *testing.T) {
+// TestListSystemDirFilesLastDirWins verifies later directories override earlier ones.
+func TestListSystemDirFilesLastDirWins(t *testing.T) {
 	original := systemFilesDirs
 	defer func() { systemFilesDirs = original }()
 
-	// Create two directories with files targeting same destination
 	tmpDir := t.TempDir()
 	dir1 := filepath.Join(tmpDir, "dir1")
 	dir2 := filepath.Join(tmpDir, "dir2")
@@ -59,25 +58,13 @@ func TestListSystemDirFiles_OverwriteCollisionWarning(t *testing.T) {
 	files, err := listSystemDirFiles()
 	require.NoError(t, err)
 
-	// FIXED: listSystemDirFiles() now detects collisions
-	//   targetToSources := make(map[string][]string)
-	//   targetToSources[targetPath] = append(targetToSources[targetPath], path)
-	//   if len(sources) > 1 {
-	//       slog.Warn("Multiple source files target same destination (last one wins)", ...)
-	//   }
-
-	// Count distinct target paths
 	targetPaths := make(map[string][]string)
 	for srcPath, targetPath := range files {
 		targetPaths[targetPath] = append(targetPaths[targetPath], srcPath)
 	}
 
-	// The collision is tracked, and both sources are retained
-	require.Contains(t, targetPaths, "/etc/config", "Target path should exist")
-	require.ElementsMatch(t, []string{
-		filepath.Join(dir1, "etc", "config"),
-		filepath.Join(dir2, "etc", "config"),
-	}, targetPaths["/etc/config"], "Should track both sources that target /etc/config")
+	require.Equal(t, []string{filepath.Join(dir2, "etc", "config")}, targetPaths["/etc/config"],
+		"the later directory must win the collision")
 }
 
 // TestHashBytes_HasPrefix tests that hashBytes includes "sha256:" prefix
@@ -97,21 +84,76 @@ func TestHashBytes_HasPrefix(t *testing.T) {
 	require.Equal(t, 64, len(hexPart), "SHA256 hex should be 64 characters")
 }
 
-// TestBackupFile_PathConstruction tests the backup path construction logic
-func TestBackupFile_PathConstruction(t *testing.T) {
+// TestBackupFilePathAndMode verifies the backup path and mode.
+func TestBackupFilePathAndMode(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
 	targetPath := "/etc/hosts"
 	content := []byte("127.0.0.1 localhost")
 
-	relBackupPath, err := backupFile(targetPath, content)
+	relBackupPath, err := backupFile(targetPath, content, 0o600)
 	require.NoError(t, err)
 
-	// Verify path is constructed correctly
 	expected := filepath.Join("backups", "etc", "hosts.backup")
 	require.Equal(t, expected, relBackupPath,
 		"Backup path should be backups/etc/hosts.backup, got: %s", relBackupPath)
 
-	// Cleanup
-	os.RemoveAll(filepath.Join(stateDir(), "backups", "etc"))
+	info, err := os.Stat(filepath.Join(stateDir(), relBackupPath))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+// TestBackupFile_KeepsExisting verifies a lost state file cannot overwrite the true original.
+func TestBackupFile_KeepsExisting(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	first, err := backupFile("/etc/hosts", []byte("original"), 0o600)
+	require.NoError(t, err)
+
+	second, err := backupFile("/etc/hosts", []byte("deployed"), 0o644)
+	require.NoError(t, err)
+	require.Equal(t, first, second)
+
+	content, err := os.ReadFile(filepath.Join(stateDir(), first))
+	require.NoError(t, err)
+	require.Equal(t, "original", string(content))
+}
+
+// TestSystemFilesPreservesAndRestoresMode verifies target modes survive deploy and uninstall.
+func TestSystemFilesPreservesAndRestoresMode(t *testing.T) {
+	systemFilesBugFakeSudo(t)
+	t.Setenv("HOME", t.TempDir())
+
+	target := filepath.Join(t.TempDir(), "ok.conf")
+	require.NoError(t, os.WriteFile(target, []byte("original"), 0o600))
+
+	src := filepath.Join(t.TempDir(), "system")
+	srcFile := filepath.Join(src, strings.TrimPrefix(target, "/"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(srcFile), 0o755))
+	require.NoError(t, os.WriteFile(srcFile, []byte("deployed"), 0o644))
+
+	original := systemFilesDirs
+	defer func() { systemFilesDirs = original }()
+	systemFilesDirs = []string{src}
+
+	require.NoError(t, systemFiles{}.Install([]string{target}))
+
+	info, err := os.Stat(target)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "deploy must keep the target mode")
+
+	state, err := loadState()
+	require.NoError(t, err)
+	require.Equal(t, uint32(0o600), state.Files[target].OriginalMode)
+
+	require.NoError(t, systemFiles{}.Uninstall([]string{target}))
+
+	info, err = os.Stat(target)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "restore must recover the original mode")
+	content, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "original", string(content))
 }
 
 // TestDeleteBackup_EmptyPathHandling tests edge case handling

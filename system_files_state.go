@@ -17,6 +17,7 @@ import (
 type fileState struct {
 	OriginalExists bool   `json:"originalExists"`
 	OriginalHash   string `json:"originalHash,omitempty"`
+	OriginalMode   uint32 `json:"originalMode,omitempty"`
 	BackupPath     string `json:"backupPath,omitempty"`
 	InstalledHash  string `json:"installedHash"`
 	InstalledAt    string `json:"installedAt"`
@@ -124,39 +125,74 @@ func hashBytes(data []byte) string {
 	return "sha256:" + hex.EncodeToString(h[:])
 }
 
-// backupFile saves original content to backup directory, returns relative backup path
-func backupFile(targetPath string, content []byte) (string, error) {
-	// Create relative path under backups dir (e.g., /etc/hosts -> backups/etc/hosts.backup)
-	relPath := targetPath[1:] + ".backup" // Strip leading / and add .backup
+// writeFileMode writes data with an exact mode.
+func writeFileMode(path string, data []byte, mode os.FileMode) error {
+	if err := os.WriteFile(path, data, mode.Perm()); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode.Perm())
+}
+
+// backupFile saves original content to the backup dir, keeping any existing backup.
+func backupFile(targetPath string, content []byte, mode os.FileMode) (string, error) {
+	relPath := targetPath[1:] + ".backup"
 	backupPath := filepath.Join(backupsDir(), relPath)
 
 	if err := os.MkdirAll(filepath.Dir(backupPath), 0755); err != nil {
 		return "", err
 	}
 
-	if err := os.WriteFile(backupPath, content, 0644); err != nil {
+	backupMode := mode.Perm()
+	file, err := os.OpenFile(backupPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, backupMode)
+	if err != nil {
+		if os.IsExist(err) {
+			return filepath.Join("backups", relPath), nil
+		}
 		return "", err
 	}
 
-	// Return path relative to state dir for storage
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(backupPath)
+		}
+	}()
+
+	if _, err := file.Write(content); err != nil {
+		file.Close()
+		return "", err
+	}
+	if err := file.Chmod(backupMode); err != nil {
+		file.Close()
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
+
+	cleanup = false
 	return filepath.Join("backups", relPath), nil
 }
 
-// restoreFile restores content from backup to target using sudo
-func restoreFile(targetPath, relBackupPath string) error {
+// restoreFile restores content and permissions from a backup using sudo.
+func restoreFile(targetPath, relBackupPath string, mode os.FileMode) error {
 	backupPath := filepath.Join(stateDir(), relBackupPath)
-	content, err := os.ReadFile(backupPath)
+	content, err := readFileWithSudo(backupPath)
 	if err != nil {
 		return err
 	}
 
-	// Create parent directories if needed
 	dir := filepath.Dir(targetPath)
 	if err := types.Sudo("mkdir", "-p", dir).Error(); err != nil {
 		return err
 	}
-
-	return types.Sudo("tee", targetPath).Input(string(content)).Error()
+	if err := types.Sudo("tee", targetPath).Input(string(content)).Error(); err != nil {
+		return err
+	}
+	if mode == 0 {
+		return nil
+	}
+	return types.Sudo("chmod", fmt.Sprintf("%04o", mode.Perm()), targetPath).Error()
 }
 
 // deleteBackup removes the backup file for a target path

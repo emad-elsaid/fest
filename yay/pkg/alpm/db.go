@@ -103,9 +103,7 @@ func (d *DB) PkgCache() IPackageList {
 
 // Search returns packages whose name, description, provides or groups match
 // every needle. Matching is case-insensitive and treats needles as RE2
-// regular expressions, with a plain substring fallback for names. Invalid
-// expressions are treated as literals, unlike libalpm which returns no
-// results.
+// regular expressions, with a substring fallback for invalid expressions.
 func (d *DB) Search(needles []string) IPackageList {
 	if d.usage&UsageSearch == 0 || len(needles) == 0 {
 		return NewPackageList(nil)
@@ -120,7 +118,7 @@ func (d *DB) Search(needles []string) IPackageList {
 
 		re, err := regexp.Compile("(?i)" + needle)
 		if err != nil {
-			re = regexp.MustCompile("(?i)" + regexp.QuoteMeta(needle))
+			re = nil
 		}
 
 		matches := make([]IPackage, 0, len(pkgs))
@@ -138,22 +136,30 @@ func (d *DB) Search(needles []string) IPackageList {
 }
 
 func packageMatches(pkg IPackage, needle string, re *regexp.Regexp) bool {
-	if pkg.Name() != "" && (re.MatchString(pkg.Name()) || strings.Contains(pkg.Name(), needle)) {
+	lowerNeedle := strings.ToLower(needle)
+	match := func(field string) bool {
+		if re != nil {
+			return re.MatchString(field)
+		}
+		return strings.Contains(strings.ToLower(field), lowerNeedle)
+	}
+
+	if pkg.Name() != "" && match(pkg.Name()) {
 		return true
 	}
 
-	if desc := pkg.Description(); desc != "" && re.MatchString(desc) {
+	if desc := pkg.Description(); desc != "" && match(desc) {
 		return true
 	}
 
 	for _, provide := range pkg.Provides().Slice() {
-		if re.MatchString(provide.Name) {
+		if match(provide.Name) {
 			return true
 		}
 	}
 
 	for _, group := range pkg.Groups().Slice() {
-		if re.MatchString(group) {
+		if match(group) {
 			return true
 		}
 	}

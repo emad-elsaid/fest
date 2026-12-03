@@ -50,19 +50,36 @@ type rubyGems struct{}
 func (r rubyGems) Wanted() []string     { return wantedRubyGems }
 func (r rubyGems) ResourceName() string { return string(ResourceRubyGems) }
 
+// gemVersion drops a native platform suffix from a concrete version.
+func gemVersion(ver string) string {
+	ver = strings.TrimSpace(ver)
+	if ver == "" {
+		return ""
+	}
+	fields := strings.Fields(ver)
+	if len(fields) > 1 && fields[0][0] >= '0' && fields[0][0] <= '9' {
+		return fields[0]
+	}
+	return ver
+}
+
+// gemSpec drops a native platform suffix from a name@version spec.
+func gemSpec(spec string) string {
+	name, ver := splitVer(spec)
+	if ver == "" {
+		return name
+	}
+	return name + "@" + gemVersion(ver)
+}
+
 func (r rubyGems) Match(want, have string) bool {
 	wantName, wantVer := splitVer(want)
 	haveName, haveVer := splitVer(have)
 	if wantName != haveName {
 		return false
 	}
-	wantVer = strings.TrimSpace(wantVer)
-	haveVer = strings.TrimSpace(haveVer)
-	// Native gems are listed as "version platform" (e.g. "1.15.4 x86_64-linux");
-	// the platform is not part of the version.
-	if fields := strings.Fields(haveVer); len(fields) > 1 {
-		haveVer = fields[0]
-	}
+	wantVer = gemVersion(wantVer)
+	haveVer = gemVersion(haveVer)
 	// Match is symmetric for empty/latest versions
 	if wantVer == "" || wantVer == "latest" || haveVer == "" || haveVer == "latest" {
 		return true
@@ -181,12 +198,8 @@ func (r rubyGems) Install(gems []string) error {
 	}
 
 	for _, gem := range gems {
-		gemName := gem
-		version := ""
-		if idx := strings.Index(gem, "@"); idx != -1 {
-			gemName = gem[:idx]
-			version = gem[idx+1:]
-		}
+		gemName, version := splitVer(gem)
+		version = gemVersion(version)
 
 		args := []string{"install", gemName}
 		if version != "" && version != "latest" {
@@ -209,13 +222,16 @@ func (r rubyGems) Uninstall(gems []string) error {
 	}
 
 	for _, gem := range gems {
-		gemName := gem
-		if idx := strings.Index(gem, "@"); idx != -1 {
-			gemName = gem[:idx]
+		gemName, version := splitVer(gem)
+		version = gemVersion(version)
+
+		args := []string{"uninstall", gemName, "--executables", "--ignore-dependencies"}
+		if version != "" && version != "latest" {
+			args = append(args, "--version", version)
 		}
 
 		slog.Info("Uninstalling Ruby gem", "gem", gemName)
-		if err := types.Cmd("gem", "uninstall", gemName, "--executables", "--ignore-dependencies").Interactive().Error(); err != nil {
+		if err := types.Cmd("gem", args...).Interactive().Error(); err != nil {
 			return err
 		}
 	}
@@ -248,10 +264,7 @@ func (r rubyGems) Update() error {
 
 	slog.Info("Updating Ruby gems", "count", len(toUpdate))
 	for _, gem := range toUpdate {
-		name := gem
-		if idx := strings.Index(gem, "@"); idx != -1 {
-			name = gem[:idx]
-		}
+		name, _ := splitVer(gem)
 		slog.Info("Updating Ruby gem", "gem", name)
 		if err := types.Cmd("gem", "update", name).Interactive().Error(); err != nil {
 			return err
@@ -268,13 +281,18 @@ func (r rubyGems) SaveAsGo(wanted []string) error {
 
 	diff := subtract(r, installed, wanted)
 	if len(diff) == 0 {
-		logSuccess("No new ruby gems to save")
+		logSuccess(string(ResourceRubyGems))
 		return nil
 	}
 
-	if err := saveAsGoFile("ruby_gems.go", "RubyGem", diff); err != nil {
+	var specs []string
+	for _, gem := range diff {
+		addUnique(&specs, gemSpec(gem))
+	}
+
+	if err := saveAsGoFile("ruby_gems.go", "RubyGem", specs); err != nil {
 		return err
 	}
-	logSuccess("ruby gems saved", "file", "ruby_gems.go", "count", len(diff))
+	logSuccess(string(ResourceRubyGems), "file", "ruby_gems.go", "count", len(specs))
 	return nil
 }

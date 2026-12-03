@@ -270,13 +270,12 @@ func readFiles(path string) ([]alpm.File, error) {
 		return nil, err
 	}
 
-	names := fields["FILES"]
-	files := make([]alpm.File, len(names))
-	for i, name := range names {
-		files[i] = alpm.File{Name: name}
+	loader := syncFilesLoader(fields["FILES"])
+	if loader == nil {
+		return []alpm.File{}, nil
 	}
 
-	return files, nil
+	return loader()
 }
 
 // readBackups parses a local database files file into a backup list.

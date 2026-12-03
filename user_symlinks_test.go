@@ -31,10 +31,7 @@ func TestFilterBrokenSymlinks_IgnoreFilesMatchesPartialNames(t *testing.T) {
 	require.Contains(t, broken, brokenNormalSymlink)
 }
 
-// A symlink whose target cannot be resolved is broken no matter which errno
-// resolution fails with. brokenLinks must report symlink loops (ELOOP) and
-// symlinks that traverse a non-directory component (ENOTDIR), while leaving
-// healthy links alone.
+// TestBrokenLinksReportsNonENOENTFailures covers ELOOP and ENOTDIR failures.
 func TestBrokenLinksReportsNonENOENTFailures(t *testing.T) {
 	dir := t.TempDir()
 
@@ -79,4 +76,22 @@ func TestBrokenLinksMany(t *testing.T) {
 	}
 
 	require.Len(t, brokenLinks(links), 20)
+}
+
+func TestBrokenLinksSkipsUnreadableTargets(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	require.NoError(t, os.MkdirAll(locked, 0o755))
+	target := filepath.Join(locked, "target")
+	require.NoError(t, os.WriteFile(target, []byte("x"), 0o644))
+	link := filepath.Join(dir, "link")
+	require.NoError(t, os.Symlink(target, link))
+	require.NoError(t, os.Chmod(locked, 0))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	require.NotContains(t, brokenLinks([]string{link}), link)
 }

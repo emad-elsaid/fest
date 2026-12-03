@@ -165,13 +165,7 @@ func (w *walker) addLink(dir, name string) {
 type excluder struct {
 	names     map[string]struct{}
 	nameGlobs []string
-	paths     []pathPattern
-}
-
-type pathPattern struct {
-	pattern string
-	suffix  string
-	glob    bool
+	paths     []string
 }
 
 // newExcluder compiles patterns into base-name and root-relative matchers.
@@ -182,11 +176,7 @@ func newExcluder(patterns []string) *excluder {
 		pattern = filepath.ToSlash(pattern)
 
 		if strings.Contains(pattern, "/") {
-			e.paths = append(e.paths, pathPattern{
-				pattern: pattern,
-				suffix:  "/" + pattern,
-				glob:    hasMeta(pattern),
-			})
+			e.paths = append(e.paths, pattern)
 			continue
 		}
 
@@ -231,18 +221,8 @@ func (e *excluder) matchName(name string) bool {
 
 // matchRel reports whether a root-relative path is excluded.
 func (e *excluder) matchRel(rel string) bool {
-	for _, p := range e.paths {
-		if !p.glob {
-			if rel == p.pattern || strings.HasSuffix(rel, p.suffix) {
-				return true
-			}
-			continue
-		}
-
-		if matched, err := path.Match(p.pattern, rel); err == nil && matched {
-			return true
-		}
-		if strings.HasSuffix(rel, p.suffix) {
+	for _, pattern := range e.paths {
+		if matched, err := path.Match(pattern, rel); err == nil && matched {
 			return true
 		}
 	}

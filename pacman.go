@@ -15,7 +15,7 @@ import (
 )
 
 // ResourcePackages is the resource name for pacman packages.
-const ResourcePackages ResourceName = "packages"
+const ResourcePackages ResourceName = "Packages"
 
 var packages []string
 
@@ -212,7 +212,7 @@ func (p *pacman) SaveAsGo(wanted []string) error {
 
 	diff := lo.Without(installed, wanted...)
 	if len(diff) == 0 {
-		logSuccess("No new packages to save")
+		logSuccess(string(ResourcePackages))
 		return nil
 	}
 
@@ -230,13 +230,13 @@ func (p *pacman) SaveAsGo(wanted []string) error {
 	}
 
 	if len(toSave) == 0 {
-		logSuccess("No new packages to save")
+		logSuccess(string(ResourcePackages))
 		return nil
 	}
 
 	if err := saveAsGoFile("packages.go", "Package", toSave); err != nil {
 		return err
 	}
-	logSuccess("packages saved", "file", "packages.go", "count", len(toSave))
+	logSuccess(string(ResourcePackages), "file", "packages.go", "count", len(toSave))
 	return nil
 }

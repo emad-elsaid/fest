@@ -11,7 +11,7 @@ import (
 	"github.com/samber/lo"
 )
 
-const ResourceUserGroups ResourceName = "user groups"
+const ResourceUserGroups ResourceName = "User groups"
 
 var groups []string
 
@@ -166,13 +166,13 @@ func (u userGroups) SaveAsGo(wanted []string) error {
 
 	diff := lo.Without(installed, wanted...)
 	if len(diff) == 0 {
-		logSuccess("No new user groups to save")
+		logSuccess(string(ResourceUserGroups))
 		return nil
 	}
 
 	if err := saveAsGoFile("groups.go", "Group", diff); err != nil {
 		return err
 	}
-	logSuccess("user groups saved", "file", "groups.go", "count", len(diff))
+	logSuccess(string(ResourceUserGroups), "file", "groups.go", "count", len(diff))
 	return nil
 }
