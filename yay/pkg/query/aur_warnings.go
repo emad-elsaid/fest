@@ -6,9 +6,8 @@ import (
 	"github.com/leonelquinteros/gotext"
 
 	"github.com/Jguer/aur"
-	"github.com/emad-elsaid/fest/yay/pkg/alpm"
+	"github.com/emad-elsaid/fest/alpm"
 
-	"github.com/emad-elsaid/fest/yay/pkg/db"
 	"github.com/emad-elsaid/fest/yay/pkg/text"
 )
 
@@ -40,7 +39,7 @@ func (warnings *AURWarnings) AddToWarnings(remote map[string]alpm.IPackage, aurP
 		warnings.OutOfDate = append(warnings.OutOfDate, name)
 	}
 
-	if !pkg.ShouldIgnore() && !isDevelPackage(pkg) && db.VerCmp(pkg.Version(), aurPkg.Version) > 0 {
+	if !pkg.ShouldIgnore() && !isDevelPackage(pkg) && alpm.VerCmp(pkg.Version(), aurPkg.Version) > 0 {
 		left, right := GetVersionDiff(pkg.Version(), aurPkg.Version)
 
 		newerMsg := gotext.Get("%s: local (%s) is newer than AUR (%s)",

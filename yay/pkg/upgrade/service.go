@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/Jguer/aur"
-	"github.com/emad-elsaid/fest/yay/pkg/alpm"
+	"github.com/emad-elsaid/fest/alpm"
 	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/leonelquinteros/gotext"
 

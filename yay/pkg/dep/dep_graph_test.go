@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	aurc "github.com/Jguer/aur"
-	alpm "github.com/emad-elsaid/fest/yay/pkg/alpm"
+	alpm "github.com/emad-elsaid/fest/alpm"
 	"github.com/stretchr/testify/require"
 
 	"github.com/emad-elsaid/fest/yay/pkg/db"

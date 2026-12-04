@@ -1,8 +1,8 @@
 package ialpm
 
 import (
+	"errors"
 	"fmt"
-	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -10,7 +10,7 @@ import (
 
 	pacmanconf "github.com/Morganamilo/go-pacmanconf"
 
-	"github.com/emad-elsaid/fest/yay/pkg/alpm"
+	"github.com/emad-elsaid/fest/alpm"
 	"github.com/emad-elsaid/fest/yay/pkg/db"
 	"github.com/emad-elsaid/fest/yay/pkg/settings"
 	"github.com/emad-elsaid/fest/yay/pkg/text"
@@ -68,16 +68,17 @@ func (ae *AlpmExecutor) load() error {
 		dbPath = "/var/lib/pacman/"
 	}
 
-	shouldIgnore := func(name string, groups []string) bool {
-		return matchesAny(ae.conf.IgnorePkg, name) || groupsMatchAny(ae.conf.IgnoreGroup, groups)
-	}
+	shouldIgnore := alpm.IgnoreMatcher(ae.conf)
 
-	localDB, err := loadLocalDB(dbPath, shouldIgnore, ae.log)
+	localDB, err := alpm.LoadLocalDB(dbPath, shouldIgnore, ae.log)
+	if errors.Is(err, alpm.ErrNoDatabase) {
+		localDB, err = alpm.NewDB("local"), nil
+	}
 	if err != nil {
 		return fmt.Errorf("failed to read local database: %w", err)
 	}
 
-	syncDB, syncDBs := loadSyncDBs(ae.conf, dbPath, shouldIgnore, ae.log)
+	syncDB, syncDBs := alpm.LoadSyncDBs(ae.conf, dbPath, shouldIgnore, ae.log)
 
 	ae.localDB = localDB
 	ae.syncDB = syncDB
@@ -534,30 +535,4 @@ func buildSyncIndexes(syncDBs []*alpm.DB) []syncIndex {
 	}
 
 	return indexes
-}
-
-// matchesAny reports whether name matches any of the glob patterns. pacman
-// uses fnmatch(3); path.Match is close enough for package and group names, but
-// its negation syntax is [^...] instead of [!...], so translate that.
-func matchesAny(patterns []string, name string) bool {
-	for _, pattern := range patterns {
-		pattern = strings.ReplaceAll(pattern, "[!", "[^")
-
-		if matched, err := path.Match(pattern, name); err == nil && matched {
-			return true
-		}
-	}
-
-	return false
-}
-
-// groupsMatchAny reports whether any group matches any of the glob patterns.
-func groupsMatchAny(patterns, groups []string) bool {
-	for _, group := range groups {
-		if matchesAny(patterns, group) {
-			return true
-		}
-	}
-
-	return false
 }

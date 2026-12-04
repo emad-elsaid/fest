@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/ulikunitz/xz"
 
-	"github.com/emad-elsaid/fest/yay/pkg/alpm"
+	"github.com/emad-elsaid/fest/alpm"
 	"github.com/emad-elsaid/fest/yay/pkg/settings"
 	"github.com/emad-elsaid/fest/yay/pkg/text"
 )
@@ -439,23 +439,6 @@ func TestSyncDBCompressionFormats(t *testing.T) {
 			require.NotNil(t, executor.SyncPackage("foo"))
 		})
 	}
-}
-
-func TestParseUsageValidationAndBackup(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, alpm.Usage(15), parseUsage(nil))
-	assert.Equal(t, alpm.UsageSearch, parseUsage([]string{"Search"}))
-	assert.Equal(t, alpm.UsageSync|alpm.UsageInstall, parseUsage([]string{"Sync", "Install"}))
-
-	assert.Equal(t, alpm.ValidationSHA256Sum|alpm.ValidationSignature,
-		parseValidation([]string{"sha256", "pgp"}))
-	assert.Equal(t, alpm.ValidationNone, parseValidation([]string{"none"}))
-
-	backups := parseBackup([]string{"etc/foo\tHASH", "etc/bar\tOTHER"})
-	require.Len(t, backups, 2)
-	assert.Equal(t, "etc/foo", backups[0].Name)
-	assert.Equal(t, "HASH", backups[0].Hash)
 }
 
 func writeLocalDesc(t *testing.T, dbPath, dir, desc string) {

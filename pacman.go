@@ -7,9 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
-	"github.com/emad-elsaid/fest/expac"
+	"github.com/emad-elsaid/fest/alpm"
 	"github.com/emad-elsaid/fest/yay"
 	"github.com/samber/lo"
 )
@@ -35,44 +34,41 @@ func Package(pkgs ...string) { addUnique(&packages, pkgs...) }
 //	fest.PackageGroup("base-devel")
 func PackageGroup(groupNames ...string) {
 	for _, groupName := range groupNames {
-		stdout, err := types.Cmd("pacman", "-Sg", groupName).StdoutErr()
+		names, err := alpm.GroupPackages(groupName)
 		if err != nil {
 			slog.Warn("failed to query pacman groups", "error", err, "group", groupName)
 			continue // Continue with next group instead of returning early
 		}
 
-		for line := range strings.SplitSeq(strings.TrimSpace(stdout), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) != 2 {
-				continue
-			}
-			Package(fields[1])
-		}
+		Package(names...)
 	}
 }
 
 type pacman struct {
 	yayClient *yay.Client
 
-	local     []expac.Package
+	local     *alpm.DB
 	localRead bool
 }
 
 // pacmanDBPath resolves the local database path.
-var pacmanDBPath = expac.ConfiguredDBPath
+var pacmanDBPath = alpm.ConfiguredDBPath
+
+// noIgnore lists every installed package, including configured IgnorePkg ones.
+func noIgnore(string, []string) bool { return false }
 
 func (p pacman) Wanted() []string { return packages }
 
 func (p pacman) ResourceName() string         { return string(ResourcePackages) }
 func (p pacman) Match(want, have string) bool { return want == have }
 
-// localPackages reads the local pacman database once per command.
-func (p *pacman) localPackages() ([]expac.Package, error) {
+// localDatabase reads the local pacman database once per command.
+func (p *pacman) localDatabase() (*alpm.DB, error) {
 	if p.localRead {
 		return p.local, nil
 	}
 
-	local, err := expac.Local(pacmanDBPath())
+	local, err := alpm.LoadLocalDB(pacmanDBPath(), noIgnore, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +76,16 @@ func (p *pacman) localPackages() ([]expac.Package, error) {
 	p.local = local
 	p.localRead = true
 	return p.local, nil
+}
+
+// localPackages returns every installed package.
+func (p *pacman) localPackages() ([]alpm.IPackage, error) {
+	local, err := p.localDatabase()
+	if err != nil {
+		return nil, err
+	}
+
+	return local.PkgCache().Slice(), nil
 }
 
 // invalidateLocal drops the cached database read after a mutation.
@@ -96,7 +102,7 @@ func (p *pacman) ListInstalled() ([]string, error) {
 
 	installed := make([]string, len(local))
 	for i, pkg := range local {
-		installed[i] = pkg.Name
+		installed[i] = pkg.Name()
 	}
 	return installed, nil
 }
@@ -109,8 +115,8 @@ func (p *pacman) ListExplicit() ([]string, error) {
 
 	var explicit []string
 	for _, pkg := range local {
-		if pkg.Explicit {
-			explicit = append(explicit, pkg.Name)
+		if pkg.Reason() == alpm.PkgReasonExplicit {
+			explicit = append(explicit, pkg.Name())
 		}
 	}
 	return explicit, nil
@@ -169,38 +175,41 @@ func (p *pacman) Update() error {
 }
 
 func (p *pacman) GetDependencies() (map[string][]string, error) {
-	installed, err := p.localPackages()
-	if errors.Is(err, expac.ErrNoDatabase) {
+	local, err := p.localDatabase()
+	if errors.Is(err, alpm.ErrNoDatabase) {
 		return map[string][]string{}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to read pacman local database: %w", err)
 	}
-	deps := make(map[string][]string, len(installed))
-	provides := make(map[string][]string, len(installed))
-	stripVersion := func(s string) string {
-		if index := strings.IndexAny(s, "><="); index >= 0 {
-			return s[:index]
+
+	// Resolve dependencies the way libalpm does: literal name first, then
+	// provides, honoring version constraints. Installed providers win.
+	list := alpm.NewDBList(local)
+	list.SetLocalDB(local)
+	list.SetProviderChooser(func(_ alpm.Depend, providers []alpm.IPackage) alpm.IPackage {
+		return providers[0]
+	})
+
+	resolved := make(map[string][]string)
+	for _, pkg := range local.PkgCache().Slice() {
+		seen := make(map[string]struct{})
+
+		for _, dep := range pkg.Depends().Slice() {
+			satisfier, err := list.FindSatisfier(dep.String())
+			if err != nil || satisfier == nil {
+				continue
+			}
+
+			if _, ok := seen[satisfier.Name()]; ok {
+				continue
+			}
+
+			seen[satisfier.Name()] = struct{}{}
+			resolved[pkg.Name()] = append(resolved[pkg.Name()], satisfier.Name())
 		}
-		return s
 	}
-	for _, pkg := range installed {
-		for _, dep := range pkg.Depends {
-			deps[pkg.Name] = append(deps[pkg.Name], stripVersion(dep))
-		}
-		provides[pkg.Name] = append(provides[pkg.Name], pkg.Name)
-		for _, prov := range pkg.Provides {
-			name := stripVersion(prov)
-			provides[name] = append(provides[name], pkg.Name)
-		}
-	}
-	// Resolve virtual packages to real packages
-	resolved := make(map[string][]string, len(deps))
-	for pkg, pkgDeps := range deps {
-		resolved[pkg] = lo.Uniq(lo.FlatMap(pkgDeps, func(dep string, _ int) []string {
-			return provides[dep]
-		}))
-	}
+
 	return resolved, nil
 }
 

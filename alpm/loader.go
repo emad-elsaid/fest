@@ -4,7 +4,7 @@
 // lib/libalpm/be_local.c and lib/libalpm/be_sync.c.
 // Copyright (c) 2006-2025 Pacman Development Team <pacman-dev@lists.archlinux.org>
 
-package ialpm
+package alpm
 
 import (
 	"archive/tar"
@@ -25,19 +25,26 @@ import (
 	pacmanconf "github.com/Morganamilo/go-pacmanconf"
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz"
-
-	"github.com/emad-elsaid/fest/yay/pkg/alpm"
-	"github.com/emad-elsaid/fest/yay/pkg/text"
 )
 
-// loadLocalDB reads every package under <dbpath>/local.
-func loadLocalDB(dbPath string, shouldIgnore func(name string, groups []string) bool, logger *text.Logger) (*alpm.DB, error) {
-	db := alpm.NewDB("local")
+// Logger receives non-fatal database read warnings.
+type Logger interface {
+	Debugln(a ...any)
+	Warnln(a ...any)
+}
+
+// ErrNoDatabase reports that pacman's local database directory is missing.
+var ErrNoDatabase = errors.New("pacman local database not found")
+
+// LoadLocalDB reads every package under <dbpath>/local. A nil logger makes
+// unreadable entries fatal; a logger downgrades them to warnings.
+func LoadLocalDB(dbPath string, shouldIgnore func(name string, groups []string) bool, logger Logger) (*DB, error) {
+	db := NewDB("local")
 
 	entries, err := os.ReadDir(filepath.Join(dbPath, "local"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return db, nil
+			return nil, fmt.Errorf("%w: %s", ErrNoDatabase, dbPath)
 		}
 
 		return nil, err
@@ -52,11 +59,11 @@ func loadLocalDB(dbPath string, shouldIgnore func(name string, groups []string) 
 
 		fields, err := readDesc(filepath.Join(pkgDir, "desc"))
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
+			if logger == nil {
+				return nil, fmt.Errorf("failed to read pacman database entry %s: %w", entry.Name(), err)
 			}
 
-			if logger != nil {
+			if !errors.Is(err, os.ErrNotExist) {
 				logger.Warnln(fmt.Sprintf("skipping unreadable local database entry %s: %v", pkgDir, err))
 			}
 
@@ -68,8 +75,8 @@ func loadLocalDB(dbPath string, shouldIgnore func(name string, groups []string) 
 			continue
 		}
 
-		groups := alpm.StringList(fields["GROUPS"])
-		pkg := alpm.NewPackage(alpm.PackageData{
+		groups := StringList(fields["GROUPS"])
+		pkg := NewPackage(PackageData{
 			Name:            name,
 			Version:         first(fields, "VERSION"),
 			Base:            first(fields, "BASE"),
@@ -82,7 +89,7 @@ func loadLocalDB(dbPath string, shouldIgnore func(name string, groups []string) 
 			InstallDate:     unixTime(first(fields, "INSTALLDATE")),
 			ISize:           parseInt(first(fields, "SIZE")),
 			Reason:          parseReason(first(fields, "REASON")),
-			Origin:          alpm.FromLocalDB,
+			Origin:          FromLocalDB,
 			Depends:         parseDeps(fields["DEPENDS"]),
 			OptionalDepends: parseDeps(fields["OPTDEPENDS"]),
 			CheckDepends:    parseDeps(fields["CHECKDEPENDS"]),
@@ -91,11 +98,11 @@ func loadLocalDB(dbPath string, shouldIgnore func(name string, groups []string) 
 			Provides:        parseDeps(fields["PROVIDES"]),
 			Replaces:        parseDeps(fields["REPLACES"]),
 			Groups:          groups,
-			Licenses:        alpm.StringList(fields["LICENSE"]),
+			Licenses:        StringList(fields["LICENSE"]),
 			DB:              db,
 			ShouldIgnore:    func() bool { return shouldIgnore(name, groups) },
-			FilesLoader:     func() ([]alpm.File, error) { return readFiles(filepath.Join(pkgDir, "files")) },
-			BackupLoader:    func() alpm.BackupList { return readBackups(filepath.Join(pkgDir, "files")) },
+			FilesLoader:     func() ([]File, error) { return readFiles(filepath.Join(pkgDir, "files")) },
+			BackupLoader:    func() BackupList { return readBackups(filepath.Join(pkgDir, "files")) },
 		})
 		db.Add(pkg)
 	}
@@ -103,14 +110,14 @@ func loadLocalDB(dbPath string, shouldIgnore func(name string, groups []string) 
 	return db, nil
 }
 
-// loadSyncDBs reads every repository in pacman.conf that has a database on
+// LoadSyncDBs reads every repository in pacman.conf that has a database on
 // disk. Missing or corrupt databases are kept as empty or partial caches so a
 // bad mirror does not make every query fail.
-func loadSyncDBs(conf *pacmanconf.Config, dbPath string, shouldIgnore func(name string, groups []string) bool, logger *text.Logger) (*alpm.DBList, []*alpm.DB) {
-	dbs := make([]*alpm.DB, 0, len(conf.Repos))
+func LoadSyncDBs(conf *pacmanconf.Config, dbPath string, shouldIgnore func(name string, groups []string) bool, logger Logger) (*DBList, []*DB) {
+	dbs := make([]*DB, 0, len(conf.Repos))
 
 	for _, repo := range conf.Repos {
-		db := alpm.NewDB(repo.Name)
+		db := NewDB(repo.Name)
 		db.SetServers(repo.Servers)
 		db.SetUsage(parseUsage(repo.Usage))
 
@@ -128,7 +135,7 @@ func loadSyncDBs(conf *pacmanconf.Config, dbPath string, shouldIgnore func(name 
 		dbs = append(dbs, db)
 	}
 
-	list := alpm.NewDBList()
+	list := NewDBList()
 	for _, db := range dbs {
 		list.Append(db)
 	}
@@ -140,7 +147,7 @@ func loadSyncDBs(conf *pacmanconf.Config, dbPath string, shouldIgnore func(name 
 // containing <pkgname>-<version>/{desc,depends,files} entries per package.
 // Older repo databases split metadata across those files, so they are merged
 // before a package is built.
-func readSyncDB(filename string, db *alpm.DB, shouldIgnore func(name string, groups []string) bool) error {
+func readSyncDB(filename string, db *DB, shouldIgnore func(name string, groups []string) bool) error {
 	reader, err := openDatabase(filename)
 	if err != nil {
 		return err
@@ -201,8 +208,8 @@ func readSyncDB(filename string, db *alpm.DB, shouldIgnore func(name string, gro
 			continue
 		}
 
-		groups := alpm.StringList(fields["GROUPS"])
-		db.Add(alpm.NewPackage(alpm.PackageData{
+		groups := StringList(fields["GROUPS"])
+		db.Add(NewPackage(PackageData{
 			Name:            name,
 			Version:         first(fields, "VERSION"),
 			Base:            first(fields, "BASE"),
@@ -217,7 +224,7 @@ func readSyncDB(filename string, db *alpm.DB, shouldIgnore func(name string, gro
 			InstallDate:     time.Unix(0, 0),
 			Size:            parseInt(first(fields, "CSIZE")),
 			ISize:           parseInt(first(fields, "ISIZE")),
-			Origin:          alpm.FromSyncDB,
+			Origin:          FromSyncDB,
 			Depends:         parseDeps(fields["DEPENDS"]),
 			OptionalDepends: parseDeps(fields["OPTDEPENDS"]),
 			CheckDepends:    parseDeps(fields["CHECKDEPENDS"]),
@@ -226,7 +233,7 @@ func readSyncDB(filename string, db *alpm.DB, shouldIgnore func(name string, gro
 			Provides:        parseDeps(fields["PROVIDES"]),
 			Replaces:        parseDeps(fields["REPLACES"]),
 			Groups:          groups,
-			Licenses:        alpm.StringList(fields["LICENSE"]),
+			Licenses:        StringList(fields["LICENSE"]),
 			DB:              db,
 			ShouldIgnore:    func() bool { return shouldIgnore(name, groups) },
 			FilesLoader:     syncFilesLoader(fields["FILES"]),
@@ -237,15 +244,15 @@ func readSyncDB(filename string, db *alpm.DB, shouldIgnore func(name string, gro
 }
 
 // syncFilesLoader returns a lazy loader for a sync database file list.
-func syncFilesLoader(names []string) func() ([]alpm.File, error) {
+func syncFilesLoader(names []string) func() ([]File, error) {
 	if len(names) == 0 {
 		return nil
 	}
 
-	return func() ([]alpm.File, error) {
-		files := make([]alpm.File, len(names))
+	return func() ([]File, error) {
+		files := make([]File, len(names))
 		for i, name := range names {
-			files[i] = alpm.File{Name: name}
+			files[i] = File{Name: name}
 		}
 
 		return files, nil
@@ -264,7 +271,7 @@ func readDesc(path string) (map[string][]string, error) {
 }
 
 // readFiles parses a local database files file into a package file list.
-func readFiles(path string) ([]alpm.File, error) {
+func readFiles(path string) ([]File, error) {
 	fields, err := readDesc(path)
 	if err != nil {
 		return nil, err
@@ -272,14 +279,14 @@ func readFiles(path string) ([]alpm.File, error) {
 
 	loader := syncFilesLoader(fields["FILES"])
 	if loader == nil {
-		return []alpm.File{}, nil
+		return []File{}, nil
 	}
 
 	return loader()
 }
 
 // readBackups parses a local database files file into a backup list.
-func readBackups(path string) alpm.BackupList {
+func readBackups(path string) BackupList {
 	fields, err := readDesc(path)
 	if err != nil {
 		return nil
@@ -416,76 +423,76 @@ func unixTime(value string) time.Time {
 	return time.Unix(parseInt(value), 0)
 }
 
-func parseReason(value string) alpm.PkgReason {
+func parseReason(value string) PkgReason {
 	if value == "1" {
-		return alpm.PkgReasonDepend
+		return PkgReasonDepend
 	}
 
-	return alpm.PkgReasonExplicit
+	return PkgReasonExplicit
 }
 
-func parseValidation(values []string) alpm.Validation {
-	var validation alpm.Validation
+func parseValidation(values []string) Validation {
+	var validation Validation
 
 	for _, value := range values {
 		switch value {
 		case "none":
-			validation |= alpm.ValidationNone
+			validation |= ValidationNone
 		case "md5":
-			validation |= alpm.ValidationMD5Sum
+			validation |= ValidationMD5Sum
 		case "sha256":
-			validation |= alpm.ValidationSHA256Sum
+			validation |= ValidationSHA256Sum
 		case "pgp":
-			validation |= alpm.ValidationSignature
+			validation |= ValidationSignature
 		}
 	}
 
 	return validation
 }
 
-func parseDeps(values []string) alpm.DependList {
-	deps := make(alpm.DependList, 0, len(values))
+func parseDeps(values []string) DependList {
+	deps := make(DependList, 0, len(values))
 	for _, value := range values {
-		deps = append(deps, alpm.ParseDepend(value))
+		deps = append(deps, ParseDepend(value))
 	}
 
 	return deps
 }
 
-func parseBackup(values []string) alpm.BackupList {
-	backups := make(alpm.BackupList, 0, len(values))
+func parseBackup(values []string) BackupList {
+	backups := make(BackupList, 0, len(values))
 	for _, value := range values {
 		name, hash, _ := strings.Cut(value, "\t")
-		backups = append(backups, alpm.BackupFile{Name: name, Hash: hash})
+		backups = append(backups, BackupFile{Name: name, Hash: hash})
 	}
 
 	return backups
 }
 
-func parseUsage(values []string) alpm.Usage {
+func parseUsage(values []string) Usage {
 	if len(values) == 0 {
-		return alpm.UsageAll
+		return UsageAll
 	}
 
-	var usage alpm.Usage
+	var usage Usage
 
 	for _, value := range values {
 		switch value {
 		case "Sync":
-			usage |= alpm.UsageSync
+			usage |= UsageSync
 		case "Search":
-			usage |= alpm.UsageSearch
+			usage |= UsageSearch
 		case "Install":
-			usage |= alpm.UsageInstall
+			usage |= UsageInstall
 		case "Upgrade":
-			usage |= alpm.UsageUpgrade
+			usage |= UsageUpgrade
 		case "All":
-			usage |= alpm.UsageAll
+			usage |= UsageAll
 		}
 	}
 
 	if usage == 0 {
-		return alpm.UsageAll
+		return UsageAll
 	}
 
 	return usage

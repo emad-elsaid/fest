@@ -3,7 +3,7 @@ package mock
 import (
 	"time"
 
-	alpm "github.com/emad-elsaid/fest/yay/pkg/alpm"
+	alpm "github.com/emad-elsaid/fest/alpm"
 )
 
 type DependList struct {

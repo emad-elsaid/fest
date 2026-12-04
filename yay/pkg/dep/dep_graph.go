@@ -6,9 +6,9 @@ import (
 	"strconv"
 
 	aurc "github.com/Jguer/aur"
-	alpm "github.com/emad-elsaid/fest/yay/pkg/alpm"
 	gosrc "github.com/Morganamilo/go-srcinfo"
 	mapset "github.com/deckarep/golang-set/v2"
+	alpm "github.com/emad-elsaid/fest/alpm"
 	"github.com/leonelquinteros/gotext"
 
 	"github.com/emad-elsaid/fest/yay/pkg/db"
@@ -451,7 +451,7 @@ func (g *Grapher) GraphFromAUR(ctx context.Context,
 			reason = Reason(pkg.Reason())
 
 			if g.needed {
-				if db.VerCmp(pkg.Version(), aurPkg.Version) >= 0 {
+				if alpm.VerCmp(pkg.Version(), aurPkg.Version) >= 0 {
 					g.logger.Warnln(gotext.Get("%s is up to date -- skipping", text.Cyan(pkg.Name()+"-"+pkg.Version())))
 					continue
 				}

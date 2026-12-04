@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/Jguer/aur"
-	"github.com/emad-elsaid/fest/yay/pkg/alpm"
+	"github.com/emad-elsaid/fest/alpm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/emad-elsaid/fest/yay/pkg/alpm"
+	"github.com/emad-elsaid/fest/alpm"
 	gosrc "github.com/Morganamilo/go-srcinfo"
 )
 

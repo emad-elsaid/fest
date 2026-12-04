@@ -5,7 +5,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/emad-elsaid/fest/yay/pkg/alpm"
+	"github.com/emad-elsaid/fest/alpm"
 )
 
 type (

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 
 	aur "github.com/Jguer/aur"
-	alpm "github.com/emad-elsaid/fest/yay/pkg/alpm"
+	alpm "github.com/emad-elsaid/fest/alpm"
 	mapset "github.com/deckarep/golang-set/v2"
 
 	"github.com/emad-elsaid/fest/yay/pkg/db"

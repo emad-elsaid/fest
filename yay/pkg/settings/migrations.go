@@ -3,7 +3,7 @@ package settings
 import (
 	"fmt"
 
-	"github.com/emad-elsaid/fest/yay/pkg/db"
+	"github.com/emad-elsaid/fest/alpm"
 	"github.com/emad-elsaid/fest/yay/pkg/text"
 
 	"github.com/leonelquinteros/gotext"
@@ -51,7 +51,7 @@ func (c *Configuration) RunMigrations(logger *text.Logger, migrations []configMi
 	saveConfig := false
 
 	for _, migration := range migrations {
-		if db.VerCmp(migration.TargetVersion(), c.Version) > 0 {
+		if alpm.VerCmp(migration.TargetVersion(), c.Version) > 0 {
 			if migration.Do(c) {
 				logger.Infoln("Config migration executed (",
 					migration.TargetVersion(), "):", migration)
