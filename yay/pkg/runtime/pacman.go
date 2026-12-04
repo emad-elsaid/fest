@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/emad-elsaid/fest/alpm"
 	"github.com/emad-elsaid/fest/yay/pkg/settings/parser"
 
 	pacmanconf "github.com/Morganamilo/go-pacmanconf"
@@ -16,14 +17,9 @@ func retrievePacmanConfig(cmdArgs *parser.Arguments, pacmanConfigPath string) (*
 		root = value
 	}
 
-	pacmanConf, stderr, err := pacmanconf.PacmanConf("--config", pacmanConfigPath, "--root", root)
+	pacmanConf, err := alpm.LoadConfig(pacmanConfigPath, root)
 	if err != nil {
-		cmdErr := err
-		if stderr != "" {
-			cmdErr = fmt.Errorf("%w\n%s", err, stderr)
-		}
-
-		return nil, false, cmdErr
+		return nil, false, fmt.Errorf("failed to read pacman config: %w", err)
 	}
 
 	if dbPath, _, exists := cmdArgs.GetArg("dbpath", "b"); exists {

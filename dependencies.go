@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/emad-elsaid/fest/alpm"
 	"github.com/emad-elsaid/fest/yay"
 	"github.com/emad-elsaid/types"
 )
@@ -149,7 +150,7 @@ func installDependencies(deps []dependency) error {
 		}
 
 		// Check if package exists in official repos
-		if types.Cmd("pacman", "-Si", pkg).Error() == nil {
+		if alpm.RepoPackageExists(pkg) {
 			pacmanPkgs = append(pacmanPkgs, pkg)
 		} else {
 			aurPkgs = append(aurPkgs, pkg)

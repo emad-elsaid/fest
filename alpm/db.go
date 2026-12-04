@@ -207,6 +207,17 @@ func (l *DBList) Slice() []IDB { return l.dbs }
 // Append adds a database to the end of the list.
 func (l *DBList) Append(db IDB) { l.dbs = append(l.dbs, db) }
 
+// Pkg returns the first package with the given name across the list.
+func (l *DBList) Pkg(name string) IPackage {
+	for _, db := range l.dbs {
+		if pkg := db.Pkg(name); pkg != nil {
+			return pkg
+		}
+	}
+
+	return nil
+}
+
 // FindGroupPkgs returns every package belonging to the named group. The first
 // package with a given name wins, matching libalpm.
 func (l *DBList) FindGroupPkgs(name string) IPackageList {

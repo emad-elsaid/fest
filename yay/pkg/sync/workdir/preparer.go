@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/emad-elsaid/fest/alpm"
 	"github.com/emad-elsaid/fest/yay/pkg/db"
 	"github.com/emad-elsaid/fest/yay/pkg/dep"
 	"github.com/emad-elsaid/fest/yay/pkg/download"
@@ -248,7 +249,7 @@ func (preper *Preparer) needToCloneAURBase(installInfo *dep.InstallInfo, pkgbuil
 
 	srcinfoFile := filepath.Join(pkgbuildDir, ".SRCINFO")
 	if pkgbuild, err := gosrc.ParseFile(srcinfoFile); err == nil {
-		if db.VerCmp(pkgbuild.Version(), installInfo.Version) >= 0 {
+		if alpm.VerCmp(pkgbuild.Version(), installInfo.Version) >= 0 {
 			preper.log.OperationInfoln(
 				gotext.Get("PKGBUILD up to date, skipping download: %s",
 					text.Cyan(*installInfo.AURBase)))

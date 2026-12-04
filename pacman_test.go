@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/emad-elsaid/fest/expac"
+	"github.com/emad-elsaid/fest/alpm"
 	"github.com/stretchr/testify/require"
 )
 
@@ -93,7 +93,7 @@ func TestPacmanListInstalled_FragileParsing(t *testing.T) {
 
 func TestPacmanGetDependencies_DuplicateResolution(t *testing.T) {
 	// Simulate the buggy logic from GetDependencies
-	// In real scenarios, expac output can have duplicate dependencies
+	// In real scenarios, package dependencies can contain duplicates
 
 	deps := map[string][]string{
 		"pkg-a": {"virtual-lib", "virtual-lib"}, // duplicate dep (can happen in PKGBUILD)
@@ -204,10 +204,10 @@ func TestPacmanMissingDatabaseIsAnError(t *testing.T) {
 	p := &pacman{}
 
 	_, err := p.ListInstalled()
-	require.ErrorIs(t, err, expac.ErrNoDatabase)
+	require.ErrorIs(t, err, alpm.ErrNoDatabase)
 
 	_, err = p.ListExplicit()
-	require.ErrorIs(t, err, expac.ErrNoDatabase)
+	require.ErrorIs(t, err, alpm.ErrNoDatabase)
 
 	deps, err := p.GetDependencies()
 	require.NoError(t, err)

@@ -6,7 +6,7 @@ import (
 
 	"github.com/emad-elsaid/fest/yay/pkg/text"
 
-	"github.com/emad-elsaid/fest/yay/pkg/alpm"
+	"github.com/emad-elsaid/fest/alpm"
 )
 
 func GetVersionDiff(oldVersion, newVersion string) (left, right string) {

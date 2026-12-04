@@ -5,6 +5,7 @@ import (
 
 	"github.com/leonelquinteros/gotext"
 
+	"github.com/emad-elsaid/fest/alpm"
 	"github.com/emad-elsaid/fest/yay/pkg/db"
 	"github.com/emad-elsaid/fest/yay/pkg/query"
 	"github.com/emad-elsaid/fest/yay/pkg/text"
@@ -74,8 +75,8 @@ func UpAUR(log *text.Logger, remote map[string]db.IPackage, aurdata map[string]*
 		}
 
 		if (timeUpdate && (int64(aurPkg.LastModified) > pkg.BuildDate().Unix())) ||
-			(db.VerCmp(pkg.Version(), aurPkg.Version) < 0) ||
-			(enableDowngrade && (db.VerCmp(pkg.Version(), aurPkg.Version) > 0)) {
+			(alpm.VerCmp(pkg.Version(), aurPkg.Version) < 0) ||
+			(enableDowngrade && (alpm.VerCmp(pkg.Version(), aurPkg.Version) > 0)) {
 			if pkg.ShouldIgnore() {
 				printIgnoringPackage(log, pkg, aurPkg.Version)
 			} else {

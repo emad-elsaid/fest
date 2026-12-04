@@ -68,13 +68,12 @@ go mod verify        # Verify dependencies
 ├── user_stow.go          # Dotfile manager using the stow subpackage
 ├── user_symlinks.go      # Broken symlink cleanup
 ├── stow/                 # Pure Go GNU Stow-compatible symlink farm engine
-├── expac/                # Pure Go local pacman DB reader (replaces expac)
+├── alpm/                 # Pure Go pacman data: DBs, pacman.conf, deps, vercmp
 ├── fd/                   # Pure Go symlink walker (replaces fd)
 ├── diffutils/            # Pure Go unified diff writer (replaces diff)
 ├── yay/                  # Vendored copy of yay (AUR helper), GPL v3
 │   └── pkg/              # yay internal subpackages (db, dep, settings, sync, ...)
-│       ├── alpm/         # Pure Go pacman data model (replaces go-alpm/libalpm)
-│       └── db/ialpm/     # Reads pacman's local/sync DBs without cgo
+│       └── db/ialpm/     # yay's db.Executor adapter over the alpm package
 ├── docs/                 # GitHub Pages site (index.html, icon.svg, CNAME)
 ├── example/              # Example user configuration (uses a replace directive)
 ├── go.mod                # Module definition (go 1.26) - github.com/emad-elsaid/fest

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	alpm "github.com/emad-elsaid/fest/yay/pkg/alpm"
+	alpm "github.com/emad-elsaid/fest/alpm"
 	"github.com/leonelquinteros/gotext"
 
 	"github.com/emad-elsaid/fest/yay/pkg/completion"

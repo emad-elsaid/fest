@@ -3,7 +3,7 @@ package dep
 import (
 	"strings"
 
-	"github.com/emad-elsaid/fest/yay/pkg/db"
+	alpm "github.com/emad-elsaid/fest/alpm"
 	aur "github.com/emad-elsaid/fest/yay/pkg/query"
 )
 
@@ -58,15 +58,15 @@ func provideSatisfies(provide, dep, pkgVersion string) bool {
 func verSatisfies(ver1, mod, ver2 string) bool {
 	switch mod {
 	case "=":
-		return db.VerCmp(ver1, ver2) == 0
+		return alpm.VerCmp(ver1, ver2) == 0
 	case "<":
-		return db.VerCmp(ver1, ver2) < 0
+		return alpm.VerCmp(ver1, ver2) < 0
 	case "<=":
-		return db.VerCmp(ver1, ver2) <= 0
+		return alpm.VerCmp(ver1, ver2) <= 0
 	case ">":
-		return db.VerCmp(ver1, ver2) > 0
+		return alpm.VerCmp(ver1, ver2) > 0
 	case ">=":
-		return db.VerCmp(ver1, ver2) >= 0
+		return alpm.VerCmp(ver1, ver2) >= 0
 	}
 
 	return true

@@ -3,7 +3,7 @@ package db
 import (
 	"time"
 
-	alpm "github.com/emad-elsaid/fest/yay/pkg/alpm"
+	alpm "github.com/emad-elsaid/fest/alpm"
 
 	"github.com/emad-elsaid/fest/yay/pkg/text"
 )
@@ -13,12 +13,7 @@ type (
 	Depend   = alpm.Depend
 )
 
-// VerCmp performs version comparison according to Pacman conventions. Return
-// value is <0 if and only if v1 is older than v2.
-func VerCmp(v1, v2 string) int {
-	return alpm.VerCmp(v1, v2)
-}
-
+// Upgrade describes an available upgrade for display.
 type Upgrade struct {
 	Name          string
 	Base          string
