@@ -120,8 +120,8 @@ func OnCommand(phase CommandPhase, callback Callback) {
 	commandCallbacks[phase] = append(commandCallbacks[phase], callback)
 }
 
-// executeCommandCallbacks runs all callbacks for a given command phase.
-func executeCommandCallbacks(phase CommandPhase) {
+// runPhase runs all callbacks for a given command phase.
+func runPhase(phase CommandPhase) {
 	commandCallbacksMu.RLock()
 	callbacks := commandCallbacks[phase]
 	commandCallbacksMu.RUnlock()
@@ -147,8 +147,8 @@ func executeCommandCallbacks(phase CommandPhase) {
 	}
 }
 
-// executeCallbacks runs all callbacks for a given resource and callback type.
-func executeCallbacks(resourceName string, callbackMap map[string][]Callback, when string) error {
+// runCallbacks runs all callbacks for a given resource and callback type.
+func runCallbacks(resourceName string, callbackMap map[string][]Callback, when string) error {
 	callbacks.RLock()
 	cbs := callbackMap[resourceName]
 	callbacks.RUnlock()
@@ -170,7 +170,7 @@ func executeCallbacks(resourceName string, callbackMap map[string][]Callback, wh
 		}()
 	}
 
-	invalidateSystemdCaches()
+	invalidateSystemd()
 
 	return nil
 }
@@ -186,9 +186,9 @@ func implicitWanted(pm packageManager) []string {
 	return nil
 }
 
-// unwantedResources returns installed resources that are neither explicitly
+// unwanted returns installed resources that are neither explicitly
 // wanted, implicitly wanted, nor kept as a dependency of a wanted resource.
-func unwantedResources(pm packageManager, installed, wanted, implicit []string, keep map[string]bool) []string {
+func unwanted(pm packageManager, installed, wanted, implicit []string, keep map[string]bool) []string {
 	var toUninstall []string
 	for _, installedPkg := range installed {
 		isWanted := lo.ContainsBy(wanted, func(w string) bool { return pm.Match(w, installedPkg) }) ||
@@ -200,9 +200,9 @@ func unwantedResources(pm packageManager, installed, wanted, implicit []string, 
 	return toUninstall
 }
 
-// syncPackages syncs the system state with wanted packages.
+// syncMgr syncs the system state with wanted packages.
 // It installs missing packages, marks implicit packages as explicit, and optionally removes unwanted ones.
-func syncPackages(pm packageManager, wanted []string) error {
+func syncMgr(pm packageManager, wanted []string) error {
 	rn := pm.ResourceName()
 	installed, err := pm.ListInstalled()
 	if err != nil {
@@ -234,8 +234,8 @@ func syncPackages(pm packageManager, wanted []string) error {
 	if err != nil {
 		return err
 	}
-	keep := getKeepPackages(wanted, deps)
-	toUninstall := unwantedResources(pm, installed, wanted, implicitWanted(pm), keep)
+	keep := keepPackages(wanted, deps)
+	toUninstall := unwanted(pm, installed, wanted, implicitWanted(pm), keep)
 	if len(toUninstall) == 0 {
 		logSuccess(rn)
 		return nil
@@ -253,9 +253,9 @@ func syncPackages(pm packageManager, wanted []string) error {
 	return nil
 }
 
-// diffPackages shows what would change without making changes.
+// diffMgr shows what would change without making changes.
 // This is used by the "diff" command to preview operations.
-func diffPackages(pm packageManager, wanted []string) error {
+func diffMgr(pm packageManager, wanted []string) error {
 	rn := pm.ResourceName()
 	installed, err := pm.ListInstalled()
 	if err != nil {
@@ -271,15 +271,15 @@ func diffPackages(pm packageManager, wanted []string) error {
 	if err != nil {
 		return err
 	}
-	keep := getKeepPackages(wanted, deps)
-	toUninstall := unwantedResources(pm, installed, wanted, implicitWanted(pm), keep)
+	keep := keepPackages(wanted, deps)
+	toUninstall := unwanted(pm, installed, wanted, implicitWanted(pm), keep)
 	if len(toInstall) == 0 && len(toMark) == 0 && len(toUninstall) == 0 {
 		logSuccess(rn)
 		return nil
 	}
 
-	logInfoIf(len(toInstall) > 0, "Would install "+rn, "count", len(toInstall), "items", toInstall)
-	logInfoIf(len(toMark) > 0, "Would mark "+rn+" as explicit", "count", len(toMark), "items", toMark)
+	infoIf(len(toInstall) > 0, "Would install "+rn, "count", len(toInstall), "items", toInstall)
+	infoIf(len(toMark) > 0, "Would mark "+rn+" as explicit", "count", len(toMark), "items", toMark)
 
 	// Show detailed uninstall preview for system files
 	if rn == string(ResourceSystemFiles) && len(toUninstall) > 0 {
@@ -291,7 +291,7 @@ func diffPackages(pm packageManager, wanted []string) error {
 			}
 		}
 	} else {
-		logInfoIf(len(toUninstall) > 0, "Would uninstall "+rn, "count", len(toUninstall), "items", toUninstall)
+		infoIf(len(toUninstall) > 0, "Would uninstall "+rn, "count", len(toUninstall), "items", toUninstall)
 	}
 	return nil
 }

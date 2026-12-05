@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// getDirs must preserve a symlinked working directory instead of resolving it.
-func TestUserStow_GetDirs_SymlinkWorkingDir(t *testing.T) {
+// dirs must preserve a symlinked working directory instead of resolving it.
+func TestUserStow_Dirs_SymlinkWorkingDir(t *testing.T) {
 	tmpDir := t.TempDir()
 	symlinkPath := filepath.Join(tmpDir, "dotfiles-link")
 	actualPath := filepath.Join(tmpDir, "dotfiles-actual")
@@ -30,9 +30,9 @@ func TestUserStow_GetDirs_SymlinkWorkingDir(t *testing.T) {
 	require.NoError(t, os.Setenv("HOME", actualPath))
 
 	u := newUserStow()
-	dotfilesDir, targetDir, err := u.getDirs()
+	dotfilesDir, targetDir, err := u.dirs()
 	require.NoError(t, err)
-	require.Equal(t, symlinkPath, dotfilesDir, "getDirs should preserve symlink path")
+	require.Equal(t, symlinkPath, dotfilesDir, "dirs should preserve symlink path")
 	require.Equal(t, actualPath, targetDir)
 }
 

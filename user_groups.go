@@ -30,8 +30,8 @@ func (u userGroups) Wanted() []string { return groups }
 func (u userGroups) ResourceName() string         { return string(ResourceUserGroups) }
 func (u userGroups) Match(want, have string) bool { return want == have }
 
-// getPrimaryGroup returns the primary group of the given user.
-func (u userGroups) getPrimaryGroup(username string) (string, error) {
+// primary returns the primary group of the given user.
+func (u userGroups) primary(username string) (string, error) {
 	stdout, err := types.Cmd("id", "-gn", username).StdoutErr()
 	if err != nil {
 		return "", err
@@ -52,7 +52,7 @@ func (u userGroups) ListInstalled() ([]string, error) {
 		return nil, err
 	}
 
-	primaryGroup, err := u.getPrimaryGroup(username)
+	primaryGroup, err := u.primary(username)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func (u userGroups) SaveAsGo(wanted []string) error {
 		return nil
 	}
 
-	if err := saveAsGoFile("groups.go", "Group", diff); err != nil {
+	if err := writeGoFile("groups.go", "Group", diff); err != nil {
 		return err
 	}
 	logSuccess(string(ResourceUserGroups), "file", "groups.go", "count", len(diff))

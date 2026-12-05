@@ -18,10 +18,10 @@ type userStow struct {
 }
 
 func newUserStow() userStow {
-	return userStow{choose: choosePrompt}
+	return userStow{choose: pick}
 }
 
-func choosePrompt(label string, items []string) (string, error) {
+func pick(label string, items []string) (string, error) {
 	prompt := promptui.Select{Label: label, Items: items}
 	_, selected, err := prompt.Run()
 	return selected, err
@@ -36,8 +36,8 @@ func workingDir() (string, error) {
 	return os.Getwd()
 }
 
-// getDirs returns the dotfiles directory and the stow target directory.
-func (u userStow) getDirs() (dotfilesDir, targetDir string, err error) {
+// dirs returns the dotfiles directory and the stow target directory.
+func (u userStow) dirs() (dotfilesDir, targetDir string, err error) {
 	dotfilesDir, err = workingDir()
 	if err != nil {
 		return "", "", err
@@ -65,7 +65,7 @@ func (u userStow) options(dotfilesDir, targetDir string, adopt bool) stow.Option
 // Apply stows the user/ tree into the home directory, prompting to resolve any
 // target files that would be overwritten.
 func (u userStow) Apply() error {
-	dotfilesDir, targetDir, err := u.getDirs()
+	dotfilesDir, targetDir, err := u.dirs()
 	if err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ func (u userStow) Apply() error {
 // Save adopts files from the home directory into the user/ tree, so local
 // edits are captured as dotfiles.
 func (u userStow) Save() error {
-	dotfilesDir, targetDir, err := u.getDirs()
+	dotfilesDir, targetDir, err := u.dirs()
 	if err != nil {
 		return err
 	}
@@ -118,7 +118,7 @@ func (u userStow) Save() error {
 
 // Diff prints the operations stowing would perform without changing anything.
 func (u userStow) Diff() error {
-	dotfilesDir, targetDir, err := u.getDirs()
+	dotfilesDir, targetDir, err := u.dirs()
 	if err != nil {
 		return err
 	}

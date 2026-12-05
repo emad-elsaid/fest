@@ -106,8 +106,8 @@ Configuration:
 `)
 }
 
-// newSystemd creates a new systemd manager for the given resource type.
-func newSystemd(res ResourceName, unit, fn, file string, user bool, wanted *[]string) *systemdManager {
+// newUnit creates a new systemd manager for the given resource type.
+func newUnit(res ResourceName, unit, fn, file string, user bool, wanted *[]string) *systemdManager {
 	return &systemdManager{
 		resource: res, unitType: unit, user: user, wanted: wanted,
 		funcName: fn, filename: file,
@@ -116,9 +116,9 @@ func newSystemd(res ResourceName, unit, fn, file string, user bool, wanted *[]st
 
 // allManagers returns all package managers in the order they should be processed.
 func allManagers() []packageManager {
-	userServices := newSystemd(ResourceUserServices, "service", "Service", "services.go", true, &services)
+	userServices := newUnit(ResourceUserServices, "service", "Service", "services.go", true, &services)
 	userServices.socketWanted = &sockets
-	sysServices := newSystemd(ResourceSystemServices, "service", "SystemService", "system_services.go", false, &systemServices)
+	sysServices := newUnit(ResourceSystemServices, "service", "SystemService", "system_services.go", false, &systemServices)
 	sysServices.socketWanted = &systemSockets
 
 	return []packageManager{
@@ -132,17 +132,17 @@ func allManagers() []packageManager {
 		symlinks{},
 		systemFiles{},
 		userServices,
-		newSystemd(ResourceUserTimers, "timer", "Timer", "timers.go", true, &timers),
-		newSystemd(ResourceUserSockets, "socket", "Socket", "sockets.go", true, &sockets),
+		newUnit(ResourceUserTimers, "timer", "Timer", "timers.go", true, &timers),
+		newUnit(ResourceUserSockets, "socket", "Socket", "sockets.go", true, &sockets),
 		sysServices,
-		newSystemd(ResourceSystemTimers, "timer", "SystemTimer", "system_timers.go", false, &systemTimers),
-		newSystemd(ResourceSystemSockets, "socket", "SystemSocket", "system_sockets.go", false, &systemSockets),
+		newUnit(ResourceSystemTimers, "timer", "SystemTimer", "system_timers.go", false, &systemTimers),
+		newUnit(ResourceSystemSockets, "socket", "SystemSocket", "system_sockets.go", false, &systemSockets),
 	}
 }
 
 // cmdDiff shows what would change without making actual changes.
 func cmdDiff() {
-	executeCommandCallbacks(PhaseBeforeDiff)
+	runPhase(PhaseBeforeDiff)
 
 	stow := newUserStow()
 	checkWarn(stow.Diff(), "Failed to diff stow")
@@ -150,31 +150,31 @@ func cmdDiff() {
 	var wg sync.WaitGroup
 	for _, mgr := range allManagers() {
 		wg.Go(func() {
-			checkWarn(diffPackages(mgr, mgr.Wanted()), "Failed to diff "+mgr.ResourceName())
+			checkWarn(diffMgr(mgr, mgr.Wanted()), "Failed to diff "+mgr.ResourceName())
 		})
 	}
 	wg.Wait()
 
-	executeCommandCallbacks(PhaseAfterDiff)
+	runPhase(PhaseAfterDiff)
 	logSuccess("Diff complete")
 }
 
 // cmdUpdate upgrades installed resources to newer versions, skipping any that
 // are locked to a specific version.
 func cmdUpdate() {
-	executeCommandCallbacks(PhaseBeforeUpdate)
+	runPhase(PhaseBeforeUpdate)
 
 	for _, mgr := range allManagers() {
-		executeCallbacks(mgr.ResourceName(), callbacks.before, "before")
+		runCallbacks(mgr.ResourceName(), callbacks.before, "before")
 
 		if err := mgr.Update(); err != nil {
 			checkWarn(err, "Failed to update "+mgr.ResourceName())
 		}
 
-		executeCallbacks(mgr.ResourceName(), callbacks.after, "after")
+		runCallbacks(mgr.ResourceName(), callbacks.after, "after")
 	}
 
-	executeCommandCallbacks(PhaseAfterUpdate)
+	runPhase(PhaseAfterUpdate)
 	logSuccess("Update complete")
 }
 
@@ -185,7 +185,7 @@ func cmdSave(stowDir string) {
 		checkFatal(err, "Failed to create stow directory")
 	}
 
-	executeCommandCallbacks(PhaseBeforeSave)
+	runPhase(PhaseBeforeSave)
 
 	stow := newUserStow()
 	checkFatal(stow.Save(), "Failed to save with stow")
@@ -198,27 +198,27 @@ func cmdSave(stowDir string) {
 	}
 	wg.Wait()
 
-	executeCommandCallbacks(PhaseAfterSave)
+	runPhase(PhaseAfterSave)
 }
 
 // cmdApply synchronizes the system state with the declared configuration.
 func cmdApply(stowDir string) {
 	requireDir(stowDir)
-	executeCommandCallbacks(PhaseBeforeApply)
+	runPhase(PhaseBeforeApply)
 
 	stow := newUserStow()
 	checkFatal(stow.Apply(), "Failed to apply with stow")
 
 	for _, mgr := range allManagers() {
-		executeCallbacks(mgr.ResourceName(), callbacks.before, "before")
+		runCallbacks(mgr.ResourceName(), callbacks.before, "before")
 
-		err := syncPackages(mgr, mgr.Wanted())
+		err := syncMgr(mgr, mgr.Wanted())
 		if err != nil {
 			checkWarn(err, "Failed to sync "+mgr.ResourceName())
 		}
 
-		executeCallbacks(mgr.ResourceName(), callbacks.after, "after")
+		runCallbacks(mgr.ResourceName(), callbacks.after, "after")
 	}
 
-	executeCommandCallbacks(PhaseAfterApply)
+	runPhase(PhaseAfterApply)
 }

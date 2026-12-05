@@ -37,7 +37,7 @@ func dbPath(confPath string) string {
 // directives and applying the defaults pacman itself would report. It replaces
 // the pacman-conf binary.
 func LoadConfig(confPath, root string) (*pacmanconf.Config, error) {
-	text, err := readConfig(confPath, 0)
+	text, err := readConf(confPath, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -77,12 +77,12 @@ func applyDefaults(conf *pacmanconf.Config, root string) {
 		&conf.NoExtract, &conf.CleanMethod, &conf.SigLevel,
 		&conf.LocalFileSigLevel, &conf.RemoteFileSigLevel,
 	} {
-		*values = splitFields(*values)
+		*values = fieldsOf(*values)
 	}
 
 	for i := range conf.Repos {
-		conf.Repos[i].Usage = splitFields(conf.Repos[i].Usage)
-		conf.Repos[i].SigLevel = splitFields(conf.Repos[i].SigLevel)
+		conf.Repos[i].Usage = fieldsOf(conf.Repos[i].Usage)
+		conf.Repos[i].SigLevel = fieldsOf(conf.Repos[i].SigLevel)
 	}
 
 	if conf.DBPath == "" {
@@ -110,28 +110,28 @@ func applyDefaults(conf *pacmanconf.Config, root string) {
 	}
 
 	if len(conf.Architecture) == 0 {
-		conf.Architecture = []string{machineArch()}
+		conf.Architecture = []string{archName()}
 	}
 
 	for i, arch := range conf.Architecture {
 		if arch == "auto" {
-			conf.Architecture[i] = machineArch()
+			conf.Architecture[i] = archName()
 		}
 	}
 
 	baseSig := defaultSigLevel
 	if len(conf.SigLevel) > 0 {
-		baseSig = processSigLevel(conf.SigLevel, 0)
+		baseSig = applySigLevel(conf.SigLevel, 0)
 	}
 
 	conf.SigLevel = baseSig.strings()
 
 	if len(conf.LocalFileSigLevel) > 0 {
-		conf.LocalFileSigLevel = processSigLevel(conf.LocalFileSigLevel, baseSig&sigPackageMask).packageStrings()
+		conf.LocalFileSigLevel = applySigLevel(conf.LocalFileSigLevel, baseSig&sigPackageMask).packageStrings()
 	}
 
 	if len(conf.RemoteFileSigLevel) > 0 {
-		conf.RemoteFileSigLevel = processSigLevel(conf.RemoteFileSigLevel, baseSig&sigPackageMask).packageStrings()
+		conf.RemoteFileSigLevel = applySigLevel(conf.RemoteFileSigLevel, baseSig&sigPackageMask).packageStrings()
 	}
 
 	for i := range conf.Repos {
@@ -150,8 +150,8 @@ func rooted(root, path string) string {
 	return filepath.Join(root, path)
 }
 
-// splitFields flattens space-separated repeating options.
-func splitFields(values []string) []string {
+// fieldsOf flattens space-separated repeating options.
+func fieldsOf(values []string) []string {
 	var out []string
 
 	for _, value := range values {
@@ -161,8 +161,8 @@ func splitFields(values []string) []string {
 	return out
 }
 
-// machineArch returns the architecture name pacman reports for "auto".
-func machineArch() string {
+// archName returns the architecture name pacman reports for "auto".
+func archName() string {
 	switch runtime.GOARCH {
 	case "amd64":
 		return "x86_64"
@@ -194,8 +194,8 @@ const (
 // defaultSigLevel is pacman's SigLevel when the option is absent.
 const defaultSigLevel sigLevel = sigPackage | sigDatabase
 
-// processSigLevel collapses pacman.conf SigLevel tokens into flags.
-func processSigLevel(values []string, level sigLevel) sigLevel {
+// applySigLevel collapses pacman.conf SigLevel tokens into flags.
+func applySigLevel(values []string, level sigLevel) sigLevel {
 	for _, original := range values {
 		value := original
 		packages, databases := true, true
@@ -296,10 +296,10 @@ func (level sigLevel) packageStrings() []string {
 // loop forever.
 const maxIncludeDepth = 10
 
-// readConfig reads a pacman.conf and expands Include directives in place, so
+// readConf reads a pacman.conf and expands Include directives in place, so
 // options in included files (and mirrorlists in repository sections) are parsed
 // in their original section context.
-func readConfig(path string, depth int) (string, error) {
+func readConf(path string, depth int) (string, error) {
 	if depth > maxIncludeDepth {
 		return "", fmt.Errorf("too many nested includes: %s", path)
 	}
@@ -322,7 +322,7 @@ func readConfig(path string, depth int) (string, error) {
 			}
 
 			for _, match := range matches {
-				included, err := readConfig(match, depth+1)
+				included, err := readConf(match, depth+1)
 				if err != nil {
 					continue
 				}

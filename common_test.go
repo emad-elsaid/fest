@@ -50,7 +50,7 @@ func TestCommonBugAddUniqueDuplicateItemsWithExisting(t *testing.T) {
 	require.Equal(t, []string{"b", "a"}, s)
 }
 
-func TestEnabledUnitsInDirs(t *testing.T) {
+func TestEnabledInDirs(t *testing.T) {
 	unitDir := t.TempDir()
 	configDir := t.TempDir()
 
@@ -78,14 +78,14 @@ func TestEnabledUnitsInDirs(t *testing.T) {
 	require.NoError(t, os.Symlink(unit("real.service"), filepath.Join(unitDir, "custom.wants", "real.service")))
 	require.NoError(t, os.Symlink(filepath.Join(unitDir, "custom.wants"), filepath.Join(configDir, "custom.target.wants")))
 
-	units, err := enabledUnitsInDirs([]string{configDir}, []string{unitDir})
+	units, err := enabledInDirs([]string{configDir}, []string{unitDir})
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"docker", "getty@", "sddm", "real"}, units["service"])
 	require.Empty(t, units["timer"])
 	require.NotContains(t, units, "wants")
 }
 
-func TestEnabledUnitsInDirsMissingConfigDirs(t *testing.T) {
-	_, err := enabledUnitsInDirs([]string{filepath.Join(t.TempDir(), "missing")}, nil)
+func TestEnabledInDirsMissingConfigDirs(t *testing.T) {
+	_, err := enabledInDirs([]string{filepath.Join(t.TempDir(), "missing")}, nil)
 	require.ErrorIs(t, err, errNoUnitConfigDirs)
 }

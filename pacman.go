@@ -54,8 +54,8 @@ type pacman struct {
 // pacmanDBPath resolves the local database path.
 var pacmanDBPath = alpm.ConfiguredDBPath
 
-// noIgnore lists every installed package, including configured IgnorePkg ones.
-func noIgnore(string, []string) bool { return false }
+// neverIgnore lists every installed package, including configured IgnorePkg ones.
+func neverIgnore(string, []string) bool { return false }
 
 func (p pacman) Wanted() []string { return packages }
 
@@ -68,7 +68,7 @@ func (p *pacman) localDatabase() (*alpm.DB, error) {
 		return p.local, nil
 	}
 
-	local, err := alpm.LoadLocalDB(pacmanDBPath(), noIgnore, nil)
+	local, err := alpm.LoadLocalDB(pacmanDBPath(), neverIgnore, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +229,7 @@ func (p *pacman) SaveAsGo(wanted []string) error {
 	if err != nil {
 		return err
 	}
-	keep := getKeepPackages(wanted, deps)
+	keep := keepPackages(wanted, deps)
 
 	var toSave []string
 	for _, pkg := range diff {
@@ -243,7 +243,7 @@ func (p *pacman) SaveAsGo(wanted []string) error {
 		return nil
 	}
 
-	if err := saveAsGoFile("packages.go", "Package", toSave); err != nil {
+	if err := writeGoFile("packages.go", "Package", toSave); err != nil {
 		return err
 	}
 	logSuccess(string(ResourcePackages), "file", "packages.go", "count", len(toSave))

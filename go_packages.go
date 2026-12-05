@@ -25,10 +25,10 @@ func (g goPackages) Wanted() []string { return wantedGoPackages }
 func (g goPackages) ResourceName() string { return string(ResourceGoPackages) }
 
 func (g goPackages) Match(want, have string) bool {
-	return matchWithVersion(want, have, splitVer)
+	return matchVersion(want, have, splitVer)
 }
 
-func (g goPackages) getGoBin() (string, error) {
+func (g goPackages) goBin() (string, error) {
 	if gobin := os.Getenv("GOBIN"); gobin != "" {
 		return gobin, nil
 	}
@@ -46,8 +46,8 @@ func (g goPackages) getGoBin() (string, error) {
 	return filepath.Join(gopath, "bin"), nil
 }
 
-// getBinaryModule returns the module and version a Go binary was built from.
-func (g goPackages) getBinaryModule(binPath string) (string, error) {
+// binaryModule returns the module and version a Go binary was built from.
+func (g goPackages) binaryModule(binPath string) (string, error) {
 	info, err := buildinfo.ReadFile(binPath)
 	if err != nil {
 		return "", err
@@ -76,12 +76,12 @@ func (g goPackages) ListInstalled() ([]string, error) {
 			return []string{}, nil
 		}
 
-		goBin, err := g.getGoBin()
+		binDir, err := g.goBin()
 		if err != nil {
 			return nil, err
 		}
 
-		entries, err := os.ReadDir(goBin)
+		entries, err := os.ReadDir(binDir)
 		if os.IsNotExist(err) {
 			return []string{}, nil
 		}
@@ -94,8 +94,8 @@ func (g goPackages) ListInstalled() ([]string, error) {
 			if entry.IsDir() {
 				continue
 			}
-			binPath := filepath.Join(goBin, entry.Name())
-			modulePath, err := g.getBinaryModule(binPath)
+			binPath := filepath.Join(binDir, entry.Name())
+			modulePath, err := g.binaryModule(binPath)
 			if err != nil {
 				continue
 			}
@@ -137,12 +137,12 @@ func (g goPackages) Uninstall(pkgs []string) error {
 		return nil
 	}
 
-	goBin, err := g.getGoBin()
+	binDir, err := g.goBin()
 	if err != nil {
 		return err
 	}
 
-	entries, err := os.ReadDir(goBin)
+	entries, err := os.ReadDir(binDir)
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -156,8 +156,8 @@ func (g goPackages) Uninstall(pkgs []string) error {
 		if entry.IsDir() {
 			continue
 		}
-		binPath := filepath.Join(goBin, entry.Name())
-		modulePath, err := g.getBinaryModule(binPath)
+		binPath := filepath.Join(binDir, entry.Name())
+		modulePath, err := g.binaryModule(binPath)
 		if err != nil {
 			continue
 		}
@@ -168,7 +168,7 @@ func (g goPackages) Uninstall(pkgs []string) error {
 	for _, pkg := range pkgs {
 		// Check if this exact module path matches a binary
 		if binaryName, found := moduleToBinary[pkg]; found {
-			binPath := filepath.Join(goBin, binaryName)
+			binPath := filepath.Join(binDir, binaryName)
 			slog.Info("Removing Go binary", "binary", binPath, "module", pkg)
 			if err := os.Remove(binPath); err != nil && !os.IsNotExist(err) {
 				return err
@@ -179,7 +179,7 @@ func (g goPackages) Uninstall(pkgs []string) error {
 		// If not found, try matching using our Match function (version flexibility)
 		for modulePath, binaryName := range moduleToBinary {
 			if g.Match(pkg, modulePath) {
-				binPath := filepath.Join(goBin, binaryName)
+				binPath := filepath.Join(binDir, binaryName)
 				slog.Info("Removing Go binary", "binary", binPath, "module", modulePath)
 				if err := os.Remove(binPath); err != nil && !os.IsNotExist(err) {
 					return err
@@ -240,7 +240,7 @@ func (g goPackages) SaveAsGo(wanted []string) error {
 		return nil
 	}
 
-	if err := saveAsGoFile("go_packages.go", "GoPackage", diff); err != nil {
+	if err := writeGoFile("go_packages.go", "GoPackage", diff); err != nil {
 		return err
 	}
 	logSuccess(string(ResourceGoPackages), "file", "go_packages.go", "count", len(diff))

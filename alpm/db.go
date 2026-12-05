@@ -249,7 +249,7 @@ func (l *DBList) FindSatisfier(depstring string) (IPackage, error) {
 	dep := ParseDepend(depstring)
 
 	for _, db := range l.dbs {
-		if dbUsage(db)&(UsageInstall|UsageUpgrade) == 0 {
+		if usageOf(db)&(UsageInstall|UsageUpgrade) == 0 {
 			continue
 		}
 
@@ -261,7 +261,7 @@ func (l *DBList) FindSatisfier(depstring string) (IPackage, error) {
 	var providers []IPackage
 
 	for _, db := range l.dbs {
-		if dbUsage(db)&(UsageInstall|UsageUpgrade) == 0 {
+		if usageOf(db)&(UsageInstall|UsageUpgrade) == 0 {
 			continue
 		}
 
@@ -296,9 +296,9 @@ type usageDescriber interface {
 	Usage() Usage
 }
 
-// dbUsage returns a database's usage mask, defaulting to all usages when the
+// usageOf returns a database's usage mask, defaulting to all usages when the
 // implementation does not expose one.
-func dbUsage(db IDB) Usage {
+func usageOf(db IDB) Usage {
 	if described, ok := db.(usageDescriber); ok {
 		return described.Usage()
 	}

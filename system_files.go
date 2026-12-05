@@ -37,8 +37,8 @@ func SystemFilesDir(dir string) {
 	systemFilesDirs = append(systemFilesDirs, dir)
 }
 
-// readFileWithSudo attempts to read a file, falling back to sudo if permission is denied
-func readFileWithSudo(path string) ([]byte, error) {
+// sudoRead attempts to read a file, falling back to sudo if permission is denied
+func sudoRead(path string) ([]byte, error) {
 	content, err := os.ReadFile(path)
 	if err != nil && os.IsPermission(err) {
 		output, err := types.Sudo("cat", path).StdoutErr()
@@ -47,8 +47,8 @@ func readFileWithSudo(path string) ([]byte, error) {
 	return content, err
 }
 
-// listSystemDirFiles returns all files in the system files directories and their target paths
-func listSystemDirFiles() (map[string]string, error) {
+// scanSystemDirs returns all files in the system files directories and their target paths
+func scanSystemDirs() (map[string]string, error) {
 	targetToSources := make(map[string][]string)
 
 	for _, systemFilesDir := range systemFilesDirs {
@@ -96,7 +96,7 @@ type systemFiles struct{}
 
 func (s systemFiles) ResourceName() string { return string(ResourceSystemFiles) }
 func (s systemFiles) Wanted() []string {
-	dirFiles, err := listSystemDirFiles()
+	dirFiles, err := scanSystemDirs()
 	if err != nil {
 		slog.Warn("Failed to list system files directory", "error", err)
 	}
@@ -111,7 +111,7 @@ func (s systemFiles) Match(want, have string) bool { return want == have }
 func (s systemFiles) ListInstalled() ([]string, error) {
 	// Check directory-based files
 
-	dirFiles, err := listSystemDirFiles()
+	dirFiles, err := scanSystemDirs()
 	if err != nil {
 		return nil, err
 	}
@@ -134,8 +134,8 @@ func (s systemFiles) ListInstalled() ([]string, error) {
 			// Only still ours while our exact content is deployed. If a
 			// package reinstall or manual edit replaced it, the file belongs
 			// to something else now and must not be offered for uninstall.
-			content, readErr := readFileWithSudo(targetPath)
-			if readErr != nil || hashBytes(content) != entry.InstalledHash {
+			content, readErr := sudoRead(targetPath)
+			if readErr != nil || sha256Sum(content) != entry.InstalledHash {
 				continue
 			}
 			installed = append(installed, targetPath)
@@ -150,7 +150,7 @@ func (s systemFiles) ListInstalled() ([]string, error) {
 		}
 
 		// Read target file content
-		targetContent, err := readFileWithSudo(targetPath)
+		targetContent, err := sudoRead(targetPath)
 		if err != nil {
 			continue
 		}
@@ -178,7 +178,7 @@ func (s systemFiles) Install(ops []string) error {
 		}
 	}()
 
-	dirFiles, err := listSystemDirFiles()
+	dirFiles, err := scanSystemDirs()
 	if err != nil {
 		return err
 	}
@@ -219,19 +219,19 @@ func (s systemFiles) Install(ops []string) error {
 		if !tracked {
 			// First time managing this file
 			entry = fileState{}
-			if currentContent, readErr := readFileWithSudo(targetPath); readErr == nil {
+			if currentContent, readErr := sudoRead(targetPath); readErr == nil {
 				// File exists - backup it
 				entry.OriginalExists = true
-				entry.OriginalHash = hashBytes(currentContent)
+				entry.OriginalHash = sha256Sum(currentContent)
 				entry.OriginalMode = uint32(perm)
-				if backupPath, backupErr := backupFile(targetPath, currentContent, perm); backupErr == nil {
+				if backupPath, backupErr := backup(targetPath, currentContent, perm); backupErr == nil {
 					entry.BackupPath = backupPath
 					backupAbs := filepath.Join(stateDir(), backupPath)
 					if info, err := os.Stat(backupAbs); err == nil {
 						entry.OriginalMode = uint32(info.Mode().Perm())
 					}
 					if stored, err := os.ReadFile(backupAbs); err == nil {
-						entry.OriginalHash = hashBytes(stored)
+						entry.OriginalHash = sha256Sum(stored)
 					}
 				} else {
 					slog.Warn("Failed to backup", "path", targetPath, "error", backupErr)
@@ -239,10 +239,10 @@ func (s systemFiles) Install(ops []string) error {
 			}
 		} else {
 			// Check for external modifications
-			if currentContent, readErr := readFileWithSudo(targetPath); readErr == nil {
-				currentHash := hashBytes(currentContent)
+			if currentContent, readErr := sudoRead(targetPath); readErr == nil {
+				currentHash := sha256Sum(currentContent)
 				if currentHash != entry.InstalledHash && currentHash != entry.OriginalHash {
-					action := askExternalModification(targetPath)
+					action := askOverwrite(targetPath)
 					switch action {
 					case "skip":
 						continue
@@ -253,7 +253,7 @@ func (s systemFiles) Install(ops []string) error {
 							slog.Warn("Failed to create backup dir", "path", extPath, "error", err)
 							continue
 						}
-						if err := writeFileMode(extPath, currentContent, 0o600); err != nil {
+						if err := writeExact(extPath, currentContent, 0o600); err != nil {
 							slog.Warn("Failed to back up external changes", "path", extPath, "error", err)
 							continue
 						}
@@ -279,12 +279,12 @@ func (s systemFiles) Install(ops []string) error {
 			return fmt.Errorf("failed to install %s: %w", targetPath, err)
 		}
 
-		if installed, readErr := readFileWithSudo(targetPath); readErr == nil {
-			entry.InstalledHash = hashBytes(installed)
+		if installed, readErr := sudoRead(targetPath); readErr == nil {
+			entry.InstalledHash = sha256Sum(installed)
 		} else {
 			slog.Warn("Could not verify installed content; recording pre-install hash",
 				"path", targetPath, "error", readErr)
-			entry.InstalledHash = hashBytes(content)
+			entry.InstalledHash = sha256Sum(content)
 		}
 		// Update state
 		entry.InstalledAt = nowRFC3339()
@@ -294,7 +294,7 @@ func (s systemFiles) Install(ops []string) error {
 	return nil
 }
 
-func askExternalModification(path string) string {
+func askOverwrite(path string) string {
 	prompt := promptui.Select{
 		Label: fmt.Sprintf("File %s was modified externally", path),
 		Items: []string{"Overwrite", "Skip", "Backup external then overwrite"},
@@ -327,7 +327,7 @@ func (s systemFiles) Uninstall(ops []string) error {
 
 		if entry.OriginalExists && entry.BackupPath != "" {
 			// Restore original
-			if err := restoreFile(targetPath, entry.BackupPath, os.FileMode(entry.OriginalMode)); err != nil {
+			if err := restore(targetPath, entry.BackupPath, os.FileMode(entry.OriginalMode)); err != nil {
 				slog.Warn("Failed to restore", "path", targetPath, "error", err)
 				continue
 			}
@@ -339,7 +339,7 @@ func (s systemFiles) Uninstall(ops []string) error {
 		}
 	}
 
-	for _, path := range deleteInBatches(toDelete) {
+	for _, path := range deleteBatches(toDelete) {
 		slog.Info("Deleted", "path", path)
 		delete(state.Files, path)
 	}
@@ -350,11 +350,11 @@ func (s systemFiles) Uninstall(ops []string) error {
 	return nil
 }
 
-// deleteInBatches removes the given paths with rm -f, splitting them into
+// deleteBatches removes the given paths with rm -f, splitting them into
 // batches to stay under the OS argument-length limit (ARG_MAX). Batches that
 // fail are logged and skipped; the successfully deleted paths are returned so
 // the caller can update its state.
-func deleteInBatches(paths []string) []string {
+func deleteBatches(paths []string) []string {
 	const rmBatch = 100
 	deleted := make([]string, 0, len(paths))
 	for i := 0; i < len(paths); i += rmBatch {

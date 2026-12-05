@@ -12,7 +12,7 @@ import (
 
 // BUG 1: TestListInstalled_InconsistentErrorHandling demonstrates that
 // ListInstalled uses Stdout()+Error() instead of StdoutErr() which is
-// used by getPrimaryGroup(). This inconsistency means error messages
+// used by primary(). This inconsistency means error messages
 // from stderr are not captured in the error.
 func TestListInstalled_InconsistentErrorHandling(t *testing.T) {
 	u := userGroups{}
@@ -36,22 +36,22 @@ func TestListInstalled_InconsistentErrorHandling(t *testing.T) {
 
 	// BUG: Error message may not contain helpful stderr output
 	// because ListInstalled uses Stdout() instead of StdoutErr()
-	// Compare with getPrimaryGroup() which uses StdoutErr()
+	// Compare with primary() which uses StdoutErr()
 	t.Logf("Error message: %v", err)
 
 	// This demonstrates inconsistent error handling pattern
-	// getPrimaryGroup: stdout, err := types.Cmd(...).StdoutErr()
+	// primary: stdout, err := types.Cmd(...).StdoutErr()
 	// ListInstalled:   stdout := cmd.Stdout(); err := cmd.Error()
 }
 
-// BUG 2: TestGetPrimaryGroup_NoEmptyValidation demonstrates that
-// getPrimaryGroup doesn't validate the output is non-empty.
+// BUG 2: TestPrimary_NoEmptyValidation demonstrates that
+// primary doesn't validate the output is non-empty.
 // If `id -gn` returns empty string, it will be used in ListInstalled
 // causing incorrect filtering.
-func TestGetPrimaryGroup_NoEmptyValidation(t *testing.T) {
+func TestPrimary_NoEmptyValidation(t *testing.T) {
 	u := userGroups{}
 
-	primary, err := u.getPrimaryGroup(os.Getenv("USER"))
+	primary, err := u.primary(os.Getenv("USER"))
 
 	if err != nil {
 		t.Skip("Cannot test on this system")
@@ -61,7 +61,7 @@ func TestGetPrimaryGroup_NoEmptyValidation(t *testing.T) {
 	// returns whitespace-only output
 	// This should be validated: if empty, return error
 	if primary == "" {
-		t.Error("BUG FOUND: getPrimaryGroup returned empty string without error")
+		t.Error("BUG FOUND: primary returned empty string without error")
 	}
 }
 
@@ -159,18 +159,18 @@ func TestUninstall_NoPrimaryGroupCheck(t *testing.T) {
 	}
 	defer os.Setenv("USER", originalUser)
 
-	primary, err := u.getPrimaryGroup(os.Getenv("USER"))
+	primary, err := u.primary(os.Getenv("USER"))
 	if err != nil {
 		t.Skip("Cannot get primary group")
 	}
 
 	// BUG: Function doesn't check if group being removed is primary group
-	// Expected: Should call getPrimaryGroup() and validate
+	// Expected: Should call primary() and validate
 	// Actual: Directly calls gpasswd -d which will fail for primary group
 
 	// We can't test actual removal without sudo, but we can verify
 	// the function doesn't do validation by checking it doesn't call
-	// getPrimaryGroup()
+	// primary()
 
 	t.Logf("Primary group: %s", primary)
 	t.Log("BUG: Uninstall() doesn't validate against primary group")
@@ -346,11 +346,11 @@ func TestUninstall_MissingUserEnv(t *testing.T) {
 	require.Contains(t, err.Error(), "USER env var not set")
 }
 
-// Test getPrimaryGroup returns trimmed result
-func TestGetPrimaryGroup_Trimmed(t *testing.T) {
+// Test primary returns trimmed result
+func TestPrimary_Trimmed(t *testing.T) {
 	u := userGroups{}
 
-	primary, err := u.getPrimaryGroup(os.Getenv("USER"))
+	primary, err := u.primary(os.Getenv("USER"))
 	if err != nil {
 		t.Skip("Cannot test on this system")
 	}
@@ -372,7 +372,7 @@ func TestListInstalled_FiltersPrimaryGroup(t *testing.T) {
 	groups, err := u.ListInstalled()
 	require.NoError(t, err)
 
-	primary, err := u.getPrimaryGroup(os.Getenv("USER"))
+	primary, err := u.primary(os.Getenv("USER"))
 	require.NoError(t, err)
 
 	// Primary group should be filtered out

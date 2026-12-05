@@ -55,8 +55,8 @@ func logIf(cond bool, level slog.Level, msg string, args ...any) {
 	}
 }
 
-// logInfoIf logs an info message if the condition is true.
-func logInfoIf(cond bool, msg string, args ...any) {
+// infoIf logs an info message if the condition is true.
+func infoIf(cond bool, msg string, args ...any) {
 	logIf(cond, slog.LevelInfo, msg, args...)
 }
 

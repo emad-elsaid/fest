@@ -137,7 +137,7 @@ func (f flatpak) SaveAsGo(wanted []string) error {
 		return nil
 	}
 
-	if err := saveAsGoFile("flatpak.go", "Flatpak", diff); err != nil {
+	if err := writeGoFile("flatpak.go", "Flatpak", diff); err != nil {
 		return err
 	}
 	logSuccess(string(ResourceFlatpak), "file", "flatpak.go", "count", len(diff))

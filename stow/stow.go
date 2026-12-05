@@ -254,18 +254,18 @@ func readIgnoreFile(name string) ([]string, error) {
 
 var trailingComment = regexp.MustCompile(`\s+#.*$`)
 
-func normalizeOptions(opts Options) Options {
+func normalize(opts Options) Options {
 	if opts.StowDir == "" {
 		opts.StowDir = "."
 	}
-	opts.StowDir = absOrClean(opts.StowDir)
+	opts.StowDir = clean(opts.StowDir)
 
 	if opts.TargetDir == "" {
 		// GNU Stow defaults the target to the parent of the stow directory,
 		// which is the directory that contains the packages.
 		opts.TargetDir = filepath.Dir(opts.StowDir)
 	} else {
-		opts.TargetDir = absOrClean(opts.TargetDir)
+		opts.TargetDir = clean(opts.TargetDir)
 	}
 
 	if opts.Verbose && opts.Writer == nil {
@@ -274,18 +274,18 @@ func normalizeOptions(opts Options) Options {
 	return opts
 }
 
-// absOrClean resolves path to an absolute, cleaned path. Ownership checks and
+// clean resolves path to an absolute, cleaned path. Ownership checks and
 // link comparisons require every path to be absolute; a relative path silently
 // breaks them.
-func absOrClean(path string) string {
+func clean(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
 		return abs
 	}
 	return filepath.Clean(path)
 }
 
-// pathInside reports whether path is dir itself or a descendant of dir.
-func pathInside(dir, path string) bool {
+// inside reports whether path is dir itself or a descendant of dir.
+func inside(dir, path string) bool {
 	rel, err := filepath.Rel(dir, path)
 	if err != nil {
 		return false
@@ -293,13 +293,13 @@ func pathInside(dir, path string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// packageDir validates pkg and returns its absolute directory.
-func packageDir(stowDir, pkg string) (string, error) {
+// pkgPath validates pkg and returns its absolute directory.
+func pkgPath(stowDir, pkg string) (string, error) {
 	if pkg == "" {
 		return "", errors.New("stow package name must not be empty")
 	}
 	dir := filepath.Join(stowDir, pkg)
-	if dir == stowDir || !pathInside(stowDir, dir) {
+	if dir == stowDir || !inside(stowDir, dir) {
 		return "", fmt.Errorf("stow package %q must be inside the stow directory", pkg)
 	}
 	info, err := os.Stat(dir)
@@ -339,9 +339,9 @@ type statResult struct {
 
 func (v *vfs) set(path string, n vnode) { v.nodes[filepath.Clean(path)] = n }
 
-// deepestAncestor returns the longest planned node that is a proper ancestor of
+// ancestor returns the longest planned node that is a proper ancestor of
 // path, or "" when the real filesystem is authoritative.
-func (v *vfs) deepestAncestor(path string) string {
+func (v *vfs) ancestor(path string) string {
 	dir := filepath.Dir(path)
 	for {
 		if _, ok := v.nodes[dir]; ok {
@@ -362,7 +362,7 @@ func (v *vfs) lstat(target string) statResult {
 		return statResult{exists: true, isDir: n.kind == nodeDir, isSymlink: n.kind == nodeLink}
 	}
 
-	anc := v.deepestAncestor(target)
+	anc := v.ancestor(target)
 	if anc == "" {
 		fi, err := os.Lstat(target)
 		if err != nil {
@@ -418,7 +418,7 @@ func (v *vfs) readlinkResolved(target string) (string, error) {
 		return n.src, nil
 	}
 
-	if anc := v.deepestAncestor(target); anc != "" {
+	if anc := v.ancestor(target); anc != "" {
 		n := v.nodes[anc]
 		rel, err := filepath.Rel(anc, target)
 		if err != nil {
@@ -454,7 +454,7 @@ func PlanStow(pkg string, opts Options) (*Plan, error) {
 // If opts.Simulate is true, no filesystem changes are made.
 // If conflicts are detected, *ConflictError is returned without applying changes.
 func Stow(pkg string, opts Options) (*Plan, error) {
-	opts = normalizeOptions(opts)
+	opts = normalize(opts)
 
 	s, err := newStower(pkg, opts)
 	if err != nil {
@@ -482,7 +482,7 @@ func Stow(pkg string, opts Options) (*Plan, error) {
 // Unstow removes symlinks in opts.TargetDir that belong to pkg and folds back
 // directories that end up containing only one package's links.
 func Unstow(pkg string, opts Options) (*Plan, error) {
-	opts = normalizeOptions(opts)
+	opts = normalize(opts)
 
 	s, err := newStower(pkg, opts)
 	if err != nil {
@@ -534,9 +534,9 @@ type stower struct {
 }
 
 func newStower(pkg string, opts Options) (*stower, error) {
-	opts = normalizeOptions(opts)
+	opts = normalize(opts)
 
-	pkgDir, err := packageDir(opts.StowDir, pkg)
+	pkgDir, err := pkgPath(opts.StowDir, pkg)
 	if err != nil {
 		return nil, err
 	}
@@ -619,7 +619,7 @@ func (s *stower) isOwnedByStow(target string) bool {
 
 // isStowPath reports whether p is inside the stow directory, excluding its root.
 func (s *stower) isStowPath(p string) bool {
-	return p != s.opts.StowDir && pathInside(s.opts.StowDir, p)
+	return p != s.opts.StowDir && inside(s.opts.StowDir, p)
 }
 
 func (s *stower) pointsTo(target, srcPath string) bool {
@@ -646,9 +646,9 @@ func (s *stower) linkDestination(target string) string {
 	return raw
 }
 
-// stowedToOtherPackage formats the conflict reason used when the existing link
+// otherOwner formats the conflict reason used when the existing link
 // belongs to the stow directory but to a different package.
-func (s *stower) stowedToOtherPackage(target, relPath string) string {
+func (s *stower) otherOwner(target, relPath string) string {
 	return fmt.Sprintf("existing target is stowed to a different package: %s => %s",
 		relPath, s.linkDestination(target))
 }
@@ -676,8 +676,8 @@ func (s *stower) replaceLink(srcPath, dstPath string) {
 	s.addLink(srcPath, dstPath)
 }
 
-// addAbsoluteSymlinkConflict reports an absolute source symlink.
-func (s *stower) addAbsoluteSymlinkConflict(srcPath, dstPath, relPath string) bool {
+// absoluteConflict reports an absolute source symlink.
+func (s *stower) absoluteConflict(srcPath, dstPath, relPath string) bool {
 	info, err := os.Lstat(srcPath)
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
 		return false
@@ -728,7 +728,7 @@ func (s *stower) stowDir(srcDir, dstDir, relDir string) error {
 			return err
 		}
 
-		if s.addAbsoluteSymlinkConflict(srcPath, dstPath, relPath) {
+		if s.absoluteConflict(srcPath, dstPath, relPath) {
 			continue
 		}
 
@@ -839,18 +839,18 @@ func (s *stower) stowOverLink(srcPath, dstPath, relPath string, srcIsDir bool) e
 		if fi, err := os.Stat(resolved); err == nil && fi.IsDir() {
 			// Tree unfolding: replace the folded link with a real directory
 			// holding the previous package's entries, then merge.
-			if err := s.planUnfold(dstPath, resolved, relPath); err != nil {
+			if err := s.unfold(dstPath, resolved, relPath); err != nil {
 				return err
 			}
 			return s.stowDir(srcPath, dstPath, relPath)
 		}
 	}
 
-	s.addConflict(srcPath, dstPath, relPath, s.stowedToOtherPackage(dstPath, relPath))
+	s.addConflict(srcPath, dstPath, relPath, s.otherOwner(dstPath, relPath))
 	return nil
 }
 
-func (s *stower) planUnfold(dstPath, existingSrcDir, relPath string) error {
+func (s *stower) unfold(dstPath, existingSrcDir, relPath string) error {
 	s.plan.Actions = append(s.plan.Actions, Action{
 		Kind:   ActionUnfold,
 		Target: dstPath,
@@ -869,7 +869,7 @@ func (s *stower) planUnfold(dstPath, existingSrcDir, relPath string) error {
 		}
 		srcPath := filepath.Join(existingSrcDir, name)
 		dstPath := filepath.Join(dstPath, name)
-		if s.addAbsoluteSymlinkConflict(srcPath, dstPath, childRel) {
+		if s.absoluteConflict(srcPath, dstPath, childRel) {
 			continue
 		}
 		s.addLink(srcPath, dstPath)
@@ -929,12 +929,12 @@ func (s *stower) unstowDir(srcDir, dstDir, relDir string) error {
 		}
 	}
 
-	s.cleanupInvalidLinks(dstDir, relDir)
+	s.dropDeadLinks(dstDir, relDir)
 	return nil
 }
 
-// cleanupInvalidLinks removes dangling symlinks into the stow directory.
-func (s *stower) cleanupInvalidLinks(dir, relDir string) {
+// dropDeadLinks removes dangling symlinks into the stow directory.
+func (s *stower) dropDeadLinks(dir, relDir string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -955,7 +955,7 @@ func (s *stower) cleanupInvalidLinks(dir, relDir string) {
 			continue
 		}
 		resolved, err := s.fs.readlinkResolved(link)
-		if err != nil || !s.isStowPath(resolved) || !pathInside(s.pkgDir, resolved) {
+		if err != nil || !s.isStowPath(resolved) || !inside(s.pkgDir, resolved) {
 			continue
 		}
 		if !nodeMissing(resolved) {
@@ -1029,7 +1029,7 @@ func executeActions(actions []Action) error {
 			if err := os.MkdirAll(filepath.Dir(act.Source), 0777); err != nil {
 				return fmt.Errorf("adopt mkdir %s: %w", filepath.Dir(act.Source), err)
 			}
-			if err := moveFile(act.Target, act.Source); err != nil {
+			if err := move(act.Target, act.Source); err != nil {
 				return fmt.Errorf("adopt move %s -> %s: %w", act.Target, act.Source, err)
 			}
 		case ActionLink:
@@ -1044,9 +1044,9 @@ func executeActions(actions []Action) error {
 	return nil
 }
 
-// moveFile moves src to dst, falling back to copy+remove when they live on
+// move moves src to dst, falling back to copy+remove when they live on
 // different filesystems, as GNU Stow's File::Copy::move does.
-func moveFile(src, dst string) error {
+func move(src, dst string) error {
 	err := os.Rename(src, dst)
 	if err == nil {
 		return nil
@@ -1054,10 +1054,10 @@ func moveFile(src, dst string) error {
 	if !errors.Is(err, syscall.EXDEV) {
 		return err
 	}
-	return copyAndRemove(src, dst)
+	return copyRemove(src, dst)
 }
 
-func copyAndRemove(src, dst string) error {
+func copyRemove(src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {
 		return err

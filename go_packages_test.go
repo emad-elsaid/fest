@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Test that getBinaryModule accepts paths without "/" (Bug #1 fixed)
+// Test that binaryModule accepts paths without "/" (Bug #1 fixed)
 func TestBug1_PathWithoutSlashAccepted(t *testing.T) {
 	// This test verifies the fix: we removed the check that rejected paths without "/"
 	// The fix changed the guard from:
@@ -30,7 +30,7 @@ func TestBug1_PathWithoutSlashAccepted(t *testing.T) {
 	// This should not return an error about "no slash" anymore
 	// Note: It will still fail because the binary isn't a real Go binary,
 	// but it won't fail with "no valid module path found" if path is "example"
-	_, err := g.getBinaryModule(binPath)
+	_, err := g.binaryModule(binPath)
 
 	// We expect an error (because it's not a real Go binary),
 	// but NOT the specific "no valid module path found" error from the slash check
@@ -104,7 +104,7 @@ func TestBug2_UninstallRemovesAllMatches(t *testing.T) {
 	}
 }
 
-// getGoBin must derive the default binary directory the same way the go command
+// goBin must derive the default binary directory the same way the go command
 // does: $GOBIN if set, otherwise the *first* element of a path-list $GOPATH
 // joined with "bin", otherwise $HOME/go/bin.
 //
@@ -112,12 +112,12 @@ func TestBug2_UninstallRemovesAllMatches(t *testing.T) {
 // places binaries there. The current implementation joins the entire
 // colon-separated list, yielding "/first:/second/bin", a path that never
 // exists, so ListInstalled/Uninstall scan the wrong directory.
-func TestGoPackagesBugGetGoBinMultiEntryGopath(t *testing.T) {
+func TestGoPackagesBugGoBinMultiEntryGopath(t *testing.T) {
 	t.Setenv("GOBIN", "")
 	t.Setenv("GOPATH", "/first"+string(os.PathListSeparator)+"/second")
 
 	g := goPackages{}
-	got, err := g.getGoBin()
+	got, err := g.goBin()
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join("/first", "bin"), got)
 }

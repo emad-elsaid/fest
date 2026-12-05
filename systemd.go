@@ -91,7 +91,7 @@ func (s systemdManager) Wanted() []string             { return *s.wanted }
 func (s systemdManager) Match(want, have string) bool { return want == have }
 
 func (s *systemdManager) ListInstalled() ([]string, error) {
-	return listSystemdUnits(s.unitType, s.user)
+	return systemctlUnits(s.unitType, s.user)
 }
 
 func (s *systemdManager) ListExplicit() ([]string, error) { return s.ListInstalled() }
@@ -153,7 +153,7 @@ func (s *systemdManager) ImplicitWanted() []string {
 	if s.unitType != "service" || s.socketWanted == nil {
 		return nil
 	}
-	return socketActivatedServices(*s.socketWanted, s.user)
+	return activatedServices(*s.socketWanted, s.user)
 }
 
 func (s *systemdManager) SaveAsGo(wanted []string) error {
@@ -169,29 +169,29 @@ func (s *systemdManager) SaveAsGo(wanted []string) error {
 		return nil
 	}
 
-	if err := saveAsGoFile(s.filename, s.funcName, diff); err != nil {
+	if err := writeGoFile(s.filename, s.funcName, diff); err != nil {
 		return err
 	}
 	logSuccess(s.ResourceName(), "file", s.filename, "count", len(diff))
 	return nil
 }
 
-// socketActivatedServices returns the service units that are activated by the
+// activatedServices returns the service units that are activated by the
 // given sockets. Each socket triggers its same-name service by default, or an
 // explicitly configured service via the socket's Service= option. These become
 // implicitly present so fest does not manage them as separate resources.
-func socketActivatedServices(sockets []string, user bool) []string {
+func activatedServices(sockets []string, user bool) []string {
 	triggers := make(map[string][]string, len(sockets))
 	for _, sock := range sockets {
-		triggers[sock] = socketTriggerServices(sock, user)
+		triggers[sock] = triggerServices(sock, user)
 	}
-	return socketServicesByTriggers(sockets, triggers)
+	return servicesByTriggers(sockets, triggers)
 }
 
-// socketTriggerServices returns the bare names of the services a socket
+// triggerServices returns the bare names of the services a socket
 // activates according to systemd's Triggers property. Empty when the socket is
 // unknown or does not trigger a service.
-func socketTriggerServices(sock string, user bool) []string {
+func triggerServices(sock string, user bool) []string {
 	args := []string{"show", sock + ".socket", "--property=Triggers", "--value"}
 	if user {
 		args = append([]string{"--user"}, args...)
@@ -206,10 +206,10 @@ func socketTriggerServices(sock string, user bool) []string {
 	})
 }
 
-// socketServicesByTriggers resolves the service activated by each socket using
+// servicesByTriggers resolves the service activated by each socket using
 // an explicit trigger map, falling back to the same-name service when a socket
 // activates none.
-func socketServicesByTriggers(sockets []string, triggers map[string][]string) []string {
+func servicesByTriggers(sockets []string, triggers map[string][]string) []string {
 	services := make([]string, 0, len(sockets))
 	for _, sock := range sockets {
 		next := triggers[sock]
@@ -236,7 +236,7 @@ func (c *systemdUnitCache) list(unitType string) ([]string, error) {
 	defer c.mu.Unlock()
 
 	if !c.cached {
-		c.units, c.err = listEnabledUnits(c.user)
+		c.units, c.err = enabledUnits(c.user)
 		c.cached = c.err == nil
 	}
 	if c.err != nil {
@@ -260,16 +260,16 @@ var systemdUnitCaches = map[bool]*systemdUnitCache{
 	true:  {user: true},
 }
 
-// invalidateSystemdCaches drops cached unit lists for both scopes.
-func invalidateSystemdCaches() {
+// invalidateSystemd drops cached unit lists for both scopes.
+func invalidateSystemd() {
 	for _, cache := range systemdUnitCaches {
 		cache.invalidate()
 	}
 }
 
-// listSystemdUnits returns enabled systemd units of the given type.
+// systemctlUnits returns enabled systemd units of the given type.
 // If user is true, lists user units; otherwise lists system units.
-func listSystemdUnits(unitType string, user bool) ([]string, error) {
+func systemctlUnits(unitType string, user bool) ([]string, error) {
 	return systemdUnitCaches[user].list(unitType)
 }
 
@@ -286,35 +286,35 @@ var knownUnitTypes = map[string]struct{}{
 // errNoUnitConfigDirs means no systemd config dir was found.
 var errNoUnitConfigDirs = errors.New("no systemd config dirs found")
 
-// listEnabledUnits lists enabled unit files for a scope, grouped by unit type.
-func listEnabledUnits(user bool) (map[string][]string, error) {
+// enabledUnits lists enabled unit files for a scope, grouped by unit type.
+func enabledUnits(user bool) (map[string][]string, error) {
 	if !systemdUnitsFromSystemctl {
-		units, err := enabledUnitsFromDisk(user)
+		units, err := enabledFromDisk(user)
 		if err == nil {
 			return units, nil
 		}
 
 		slog.Debug("Falling back to systemctl list-unit-files", "error", err)
 	}
-	return enabledUnitsFromSystemctl(user)
+	return enabledFromSystemctl(user)
 }
 
-// enabledUnitsFromDisk reads systemd enablement symlinks directly.
-func enabledUnitsFromDisk(user bool) (map[string][]string, error) {
-	return enabledUnitsInDirs(unitConfigDirs(user), unitFilePathDirs(user))
+// enabledFromDisk reads systemd enablement symlinks directly.
+func enabledFromDisk(user bool) (map[string][]string, error) {
+	return enabledInDirs(configDirs(user), unitDirs(user))
 }
 
-// enabledUnitsInDirs collects enabled units from systemd config dirs.
-func enabledUnitsInDirs(configDirs, unitDirs []string) (map[string][]string, error) {
+// enabledInDirs collects enabled units from systemd config dirs.
+func enabledInDirs(confDirs, fileDirs []string) (map[string][]string, error) {
 	units := make(map[string][]string, 4)
 	seen := make(map[string]struct{})
 
 	add := func(base string) {
-		name, unitType := splitUnitName(base)
+		name, unitType := splitUnit(base)
 		if _, ok := knownUnitTypes[unitType]; !ok {
 			return
 		}
-		if unitMasked(configDirs, base) {
+		if unitMasked(confDirs, base) {
 			return
 		}
 
@@ -342,7 +342,7 @@ func enabledUnitsInDirs(configDirs, unitDirs []string) (map[string][]string, err
 	// addAlias treats a config-dir symlink as enabling a unit in a unit dir.
 	addAlias := func(link string) {
 		target, err := filepath.EvalSymlinks(link)
-		if err != nil || !inDirs(target, unitDirs) {
+		if err != nil || !inDirs(target, fileDirs) {
 			return
 		}
 		add(filepath.Base(target))
@@ -362,7 +362,7 @@ func enabledUnitsInDirs(configDirs, unitDirs []string) (map[string][]string, err
 	}
 
 	found := false
-	for _, dir := range configDirs {
+	for _, dir := range confDirs {
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -375,14 +375,14 @@ func enabledUnitsInDirs(configDirs, unitDirs []string) (map[string][]string, err
 		for _, entry := range entries {
 			link := filepath.Join(dir, entry.Name())
 			if entry.Type()&fs.ModeSymlink != 0 {
-				if isWantsDir(entry.Name()) {
+				if wantsDir(entry.Name()) {
 					scanWants(link)
 				} else {
 					addAlias(link)
 				}
 				continue
 			}
-			if entry.IsDir() && isWantsDir(entry.Name()) {
+			if entry.IsDir() && wantsDir(entry.Name()) {
 				scanWants(link)
 			}
 		}
@@ -394,9 +394,9 @@ func enabledUnitsInDirs(configDirs, unitDirs []string) (map[string][]string, err
 	return units, nil
 }
 
-// unitMasked reports whether unit is masked in one of configDirs.
-func unitMasked(configDirs []string, unit string) bool {
-	for _, dir := range configDirs {
+// unitMasked reports whether unit is masked in one of confDirs.
+func unitMasked(confDirs []string, unit string) bool {
+	for _, dir := range confDirs {
 		path := filepath.Join(dir, unit)
 		info, err := os.Lstat(path)
 		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
@@ -409,8 +409,8 @@ func unitMasked(configDirs []string, unit string) bool {
 	return false
 }
 
-// enabledUnitsFromSystemctl asks systemctl which units are enabled.
-func enabledUnitsFromSystemctl(user bool) (map[string][]string, error) {
+// enabledFromSystemctl asks systemctl which units are enabled.
+func enabledFromSystemctl(user bool) (map[string][]string, error) {
 	args := []string{"list-unit-files", "--state=enabled", "--no-legend"}
 	if user {
 		args = append([]string{"--user"}, args...)
@@ -431,7 +431,7 @@ func enabledUnitsFromSystemctl(user bool) (map[string][]string, error) {
 			continue
 		}
 
-		name, unitType := splitUnitName(fields[0])
+		name, unitType := splitUnit(fields[0])
 		if _, ok := knownUnitTypes[unitType]; !ok {
 			continue
 		}
@@ -441,8 +441,8 @@ func enabledUnitsFromSystemctl(user bool) (map[string][]string, error) {
 	return units, nil
 }
 
-// unitConfigDirs returns the dirs where systemd enablement symlinks live.
-func unitConfigDirs(user bool) []string {
+// configDirs returns the dirs where systemd enablement symlinks live.
+func configDirs(user bool) []string {
 	if !user {
 		return []string{"/etc/systemd/system", "/run/systemd/system"}
 	}
@@ -461,17 +461,17 @@ func unitConfigDirs(user bool) []string {
 	return append(dirs, "/etc/systemd/user")
 }
 
-// unitFilePathDirs returns the dirs that hold actual unit files.
-func unitFilePathDirs(user bool) []string {
-	dirs := unitConfigDirs(user)
+// unitDirs returns the dirs that hold actual unit files.
+func unitDirs(user bool) []string {
+	dirs := configDirs(user)
 	if user {
 		return append(dirs, "/usr/local/lib/systemd/user", "/usr/lib/systemd/user")
 	}
 	return append(dirs, "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system")
 }
 
-// isWantsDir reports whether name is a systemd .wants or .requires dir.
-func isWantsDir(name string) bool {
+// wantsDir reports whether name is a systemd .wants or .requires dir.
+func wantsDir(name string) bool {
 	return strings.HasSuffix(name, ".wants") || strings.HasSuffix(name, ".requires")
 }
 
@@ -480,8 +480,8 @@ func inDirs(path string, dirs []string) bool {
 	return lo.Contains(dirs, filepath.Dir(path))
 }
 
-// splitUnitName splits "foo.service" into "foo" and "service".
-func splitUnitName(unit string) (name, unitType string) {
+// splitUnit splits "foo.service" into "foo" and "service".
+func splitUnit(unit string) (name, unitType string) {
 	if dot := strings.LastIndexByte(unit, '.'); dot > 0 && dot < len(unit)-1 {
 		return unit[:dot], unit[dot+1:]
 	}

@@ -89,7 +89,7 @@ func checkDependencies(install bool) error {
 		return fmt.Errorf("failed to install dependencies: %w", err)
 	}
 
-	if stillMissing := filterMissing(missing); len(stillMissing) > 0 {
+	if stillMissing := missingDeps(missing); len(stillMissing) > 0 {
 		return fmt.Errorf("failed to install required dependencies: %s", strings.Join(stillMissing, ", "))
 	}
 
@@ -124,8 +124,8 @@ func depNames(deps []dependency) []string {
 	return names
 }
 
-// filterMissing returns the names of dependencies that are still missing.
-func filterMissing(deps []dependency) []string {
+// missingDeps returns the names of dependencies that are still missing.
+func missingDeps(deps []dependency) []string {
 	if deps == nil {
 		return []string{}
 	}

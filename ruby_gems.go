@@ -290,7 +290,7 @@ func (r rubyGems) SaveAsGo(wanted []string) error {
 		addUnique(&specs, gemSpec(gem))
 	}
 
-	if err := saveAsGoFile("ruby_gems.go", "RubyGem", specs); err != nil {
+	if err := writeGoFile("ruby_gems.go", "RubyGem", specs); err != nil {
 		return err
 	}
 	logSuccess(string(ResourceRubyGems), "file", "ruby_gems.go", "count", len(specs))

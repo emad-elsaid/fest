@@ -120,21 +120,21 @@ func saveState(state *systemFilesState) error {
 	return nil
 }
 
-func hashBytes(data []byte) string {
+func sha256Sum(data []byte) string {
 	h := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(h[:])
 }
 
-// writeFileMode writes data with an exact mode.
-func writeFileMode(path string, data []byte, mode os.FileMode) error {
+// writeExact writes data with an exact mode.
+func writeExact(path string, data []byte, mode os.FileMode) error {
 	if err := os.WriteFile(path, data, mode.Perm()); err != nil {
 		return err
 	}
 	return os.Chmod(path, mode.Perm())
 }
 
-// backupFile saves original content to the backup dir, keeping any existing backup.
-func backupFile(targetPath string, content []byte, mode os.FileMode) (string, error) {
+// backup saves original content to the backup dir, keeping any existing backup.
+func backup(targetPath string, content []byte, mode os.FileMode) (string, error) {
 	relPath := targetPath[1:] + ".backup"
 	backupPath := filepath.Join(backupsDir(), relPath)
 
@@ -174,10 +174,10 @@ func backupFile(targetPath string, content []byte, mode os.FileMode) (string, er
 	return filepath.Join("backups", relPath), nil
 }
 
-// restoreFile restores content and permissions from a backup using sudo.
-func restoreFile(targetPath, relBackupPath string, mode os.FileMode) error {
+// restore restores content and permissions from a backup using sudo.
+func restore(targetPath, relBackupPath string, mode os.FileMode) error {
 	backupPath := filepath.Join(stateDir(), relBackupPath)
-	content, err := readFileWithSudo(backupPath)
+	content, err := sudoRead(backupPath)
 	if err != nil {
 		return err
 	}

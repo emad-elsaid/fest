@@ -37,7 +37,7 @@ exit 0
 // `flatpak install ... ""`:
 //   - Match("", installed) is always false, so subtract() believes the empty
 //     ID is missing and Install() runs `flatpak install -y flathub ""`;
-//   - unwantedResources() likewise fails to match every installed app against
+//   - unwanted() likewise fails to match every installed app against
 //     the empty wanted entry, so `fest apply` offers to uninstall ALL installed
 //     flatpak apps.
 func TestFlatpakBugDeclareRejectsEmptyIDs(t *testing.T) {
@@ -59,7 +59,7 @@ func TestFlatpakBugDeclareRejectsEmptyIDs(t *testing.T) {
 // architecture, or installation (user + system) produces the same application
 // ID on several lines. ListInstalled returns those lines verbatim, so the value
 // is not a set. Callers treat it as one:
-//   - unwantedResources() then emits the same app twice in toUninstall, giving
+//   - unwanted() then emits the same app twice in toUninstall, giving
 //     a bogus "count=2" and a second `flatpak uninstall` that fails after the
 //     first succeeded;
 //   - SaveAsGo() writes duplicate fest.Flatpak(...) entries.

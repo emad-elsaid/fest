@@ -43,12 +43,12 @@ type op struct {
 // Files writes a unified diff of fromPath and toPath to w. It returns an error
 // when either path cannot be read or is not a regular file.
 func Files(w io.Writer, fromPath, toPath string) error {
-	fromData, fromTime, err := readRegular(fromPath)
+	fromData, fromTime, err := readFile(fromPath)
 	if err != nil {
 		return err
 	}
 
-	toData, toTime, err := readRegular(toPath)
+	toData, toTime, err := readFile(toPath)
 	if err != nil {
 		return err
 	}
@@ -62,10 +62,10 @@ func Files(w io.Writer, fromPath, toPath string) error {
 	)
 }
 
-// readRegular reads a regular file and returns its contents and modification
+// readFile reads a regular file and returns its contents and modification
 // time. Opening with O_NONBLOCK keeps a FIFO from blocking, and the mode check
 // rejects devices and FIFOs before any potentially unbounded read.
-func readRegular(path string) ([]byte, time.Time, error) {
+func readFile(path string) ([]byte, time.Time, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -102,9 +102,9 @@ func Unified(w io.Writer, from, to File, fromData, toData []byte) error {
 		return err
 	}
 
-	operations := editScript(splitLines(fromData), splitLines(toData))
-	changes := changeIndexes(operations)
-	if len(changes) == 0 {
+	operations := script(lines(fromData), lines(toData))
+	indexes := changes(operations)
+	if len(indexes) == 0 {
 		return nil
 	}
 
@@ -112,7 +112,7 @@ func Unified(w io.Writer, from, to File, fromData, toData []byte) error {
 		return err
 	}
 
-	return writeHunks(w, operations, changes)
+	return writeHunks(w, operations, indexes)
 }
 
 // header formats a diff file header line body.
@@ -124,24 +124,24 @@ func header(file File) string {
 	return file.Name + "\t" + file.Time.Format("2006-01-02 15:04:05.000000000 -0700")
 }
 
-// splitLines splits data into lines, preserving the distinction between a file
+// lines splits data into lines, preserving the distinction between a file
 // that ends with a newline and one that does not.
-func splitLines(data []byte) []string {
-	var lines []string
+func lines(data []byte) []string {
+	var out []string
 
 	for line := range strings.Lines(string(data)) {
-		lines = append(lines, strings.TrimSuffix(line, "\n"))
+		out = append(out, strings.TrimSuffix(line, "\n"))
 	}
 
-	if len(lines) > 0 && data[len(data)-1] != '\n' {
-		lines[len(lines)-1] += noNewline
+	if len(out) > 0 && data[len(data)-1] != '\n' {
+		out[len(out)-1] += noNewline
 	}
 
-	return lines
+	return out
 }
 
-// changeIndexes returns the indexes of operations that add or remove a line.
-func changeIndexes(operations []op) []int {
+// changes returns the indexes of operations that add or remove a line.
+func changes(operations []op) []int {
 	var indexes []int
 
 	for index, operation := range operations {
@@ -155,7 +155,7 @@ func changeIndexes(operations []op) []int {
 
 // writeHunks groups changes into hunks with surrounding context and writes
 // them. It annotates operations with their line numbers as it goes.
-func writeHunks(w io.Writer, operations []op, changes []int) error {
+func writeHunks(w io.Writer, operations []op, indexes []int) error {
 	oldLine, newLine := 1, 1
 	oldLines := make([]int, len(operations))
 	newLines := make([]int, len(operations))
@@ -175,13 +175,13 @@ func writeHunks(w io.Writer, operations []op, changes []int) error {
 		}
 	}
 
-	for first := 0; first < len(changes); {
-		hunkFirst := changes[first]
+	for first := 0; first < len(indexes); {
+		hunkFirst := indexes[first]
 		last := hunkFirst
 		first++
 
-		for first < len(changes) && changes[first]-last <= 2*contextLines+1 {
-			last = changes[first]
+		for first < len(indexes) && indexes[first]-last <= 2*contextLines+1 {
+			last = indexes[first]
 			first++
 		}
 
@@ -223,8 +223,8 @@ func writeHunk(w io.Writer, operations []op, oldLines, newLines []int, start int
 
 	if _, err := fmt.Fprintf(w,
 		"@@ -%s +%s @@\n",
-		lineRange(oldStart, oldCount),
-		lineRange(newStart, newCount),
+		rangeStr(oldStart, oldCount),
+		rangeStr(newStart, newCount),
 	); err != nil {
 		return err
 	}
@@ -254,9 +254,9 @@ func writeHunk(w io.Writer, operations []op, oldLines, newLines []int, start int
 	return nil
 }
 
-// lineRange formats a hunk range, omitting the count when it is one to match
+// rangeStr formats a hunk range, omitting the count when it is one to match
 // GNU diff's output.
-func lineRange(start, count int) string {
+func rangeStr(start, count int) string {
 	if count == 1 {
 		return fmt.Sprintf("%d", start)
 	}
@@ -270,10 +270,10 @@ func lineRange(start, count int) string {
 // stay cheap because the search is capped by edit distance, not input length.
 const maxEditDistance = 2000
 
-// editScript computes a shortest edit script between a and b, keeping the
+// script computes a shortest edit script between a and b, keeping the
 // unchanged prefix and suffix out of the Myers computation so ordinary edits in
 // large files stay cheap.
-func editScript(a, b []string) []op {
+func script(a, b []string) []op {
 	prefix := 0
 	for prefix < len(a) && prefix < len(b) && a[prefix] == b[prefix] {
 		prefix++
@@ -340,12 +340,12 @@ func myers(a, b []string) []op {
 		}
 	}
 
-	return replaceAll(a, b)
+	return replace(a, b)
 }
 
-// replaceAll returns a script that removes every line of a and adds every line
+// replace returns a script that removes every line of a and adds every line
 // of b.
-func replaceAll(a, b []string) []op {
+func replace(a, b []string) []op {
 	operations := make([]op, 0, len(a)+len(b))
 
 	for _, line := range a {

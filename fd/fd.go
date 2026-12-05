@@ -42,7 +42,7 @@ func Symlinks(root string, excludes []string) ([]string, error) {
 		excludes:       newExcluder(excludes),
 		sem:            make(chan struct{}, max(2, 2*runtime.GOMAXPROCS(0))),
 	}
-	w.needRel = w.excludes.needsRel()
+	w.needPath = w.excludes.needsPath()
 	if !w.rootIsResolved {
 		w.resolvedPrefix = resolved
 		if !strings.HasSuffix(w.resolvedPrefix, string(filepath.Separator)) {
@@ -50,7 +50,7 @@ func Symlinks(root string, excludes []string) ([]string, error) {
 		}
 	}
 
-	if err := w.walkDirE(resolved, ""); err != nil {
+	if err := w.walkDir(resolved, ""); err != nil {
 		return nil, err
 	}
 	w.wg.Wait()
@@ -72,7 +72,7 @@ type walker struct {
 	root           string
 	resolvedPrefix string
 	rootIsResolved bool
-	needRel        bool
+	needPath       bool
 
 	excludes *excluder
 
@@ -82,15 +82,12 @@ type walker struct {
 	links []string
 }
 
-// walkDirE walks dir, returning read errors to the caller.
-func (w *walker) walkDirE(dir, rel string) error {
+// walkDir walks dir, returning read errors to the caller.
+func (w *walker) walkDir(dir, rel string) error {
 	return readEntries(dir, func(name string, kind entryKind) {
 		w.handle(dir, rel, name, kind)
 	})
 }
-
-// walkDir walks dir, skipping unreadable subdirectories.
-func (w *walker) walkDir(dir, rel string) { _ = w.walkDirE(dir, rel) }
 
 // handle dispatches one directory entry.
 func (w *walker) handle(dir, rel, name string, kind entryKind) {
@@ -100,17 +97,17 @@ func (w *walker) handle(dir, rel, name string, kind entryKind) {
 
 	switch kind {
 	case kindDir:
-		childRel := w.childRel(rel, name)
-		if w.excludes.matchRel(childRel) {
+		relChild := w.childPath(rel, name)
+		if w.excludes.matchRel(relChild) {
 			return
 		}
 		child := filepath.Join(dir, name)
-		if w.trySpawn(child, childRel) {
+		if w.spawn(child, relChild) {
 			return
 		}
-		w.walkDir(child, childRel)
+		_ = w.walkDir(child, relChild)
 	case kindLink:
-		if w.needRel {
+		if w.needPath {
 			child := name
 			if rel != "" {
 				child = rel + "/" + name
@@ -119,13 +116,13 @@ func (w *walker) handle(dir, rel, name string, kind entryKind) {
 				return
 			}
 		}
-		w.addLink(dir, name)
+		w.link(dir, name)
 	}
 }
 
-// childRel returns name relative to the walk root when needed.
-func (w *walker) childRel(rel, name string) string {
-	if !w.needRel {
+// childPath returns name relative to the walk root when needed.
+func (w *walker) childPath(rel, name string) string {
+	if !w.needPath {
 		return ""
 	}
 	if rel == "" {
@@ -134,13 +131,13 @@ func (w *walker) childRel(rel, name string) string {
 	return rel + "/" + name
 }
 
-// trySpawn walks dir in a new goroutine when a worker slot is available.
-func (w *walker) trySpawn(dir, rel string) bool {
+// spawn walks dir in a new goroutine when a worker slot is available.
+func (w *walker) spawn(dir, rel string) bool {
 	select {
 	case w.sem <- struct{}{}:
 		w.wg.Go(func() {
 			defer func() { <-w.sem }()
-			w.walkDir(dir, rel)
+			_ = w.walkDir(dir, rel)
 		})
 		return true
 	default:
@@ -148,16 +145,16 @@ func (w *walker) trySpawn(dir, rel string) bool {
 	}
 }
 
-// addLink records the symlink dir/name under the caller's original root.
-func (w *walker) addLink(dir, name string) {
-	link := filepath.Join(dir, name)
+// link records the symlink dir/name under the caller's original root.
+func (w *walker) link(dir, name string) {
+	target := filepath.Join(dir, name)
 	if !w.rootIsResolved {
-		rel := strings.TrimPrefix(link, w.resolvedPrefix)
-		link = filepath.Join(w.root, rel)
+		rel := strings.TrimPrefix(target, w.resolvedPrefix)
+		target = filepath.Join(w.root, rel)
 	}
 
 	w.mu.Lock()
-	w.links = append(w.links, link)
+	w.links = append(w.links, target)
 	w.mu.Unlock()
 }
 
@@ -199,8 +196,8 @@ func hasMeta(pattern string) bool {
 	return strings.ContainsAny(pattern, `*?[\`)
 }
 
-// needsRel reports whether matching requires the path relative to the root.
-func (e *excluder) needsRel() bool { return len(e.paths) > 0 }
+// needsPath reports whether matching requires the path relative to the root.
+func (e *excluder) needsPath() bool { return len(e.paths) > 0 }
 
 // matchName reports whether a base name is excluded.
 func (e *excluder) matchName(name string) bool {

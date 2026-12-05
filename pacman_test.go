@@ -165,8 +165,8 @@ func TestPacmanSaveAsGo_CircularDependencyHandling(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			// Test getKeepPackages from common.go
-			keep := getKeepPackages(tc.wanted, tc.deps)
+			// Test keepPackages from common.go
+			keep := keepPackages(tc.wanted, tc.deps)
 
 			require.Equal(t, tc.expected, keep,
 				"Circular and self-referential dependencies should be handled correctly")

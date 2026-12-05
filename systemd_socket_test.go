@@ -10,7 +10,7 @@ import (
 // socketManager returns a systemdManager built with the given unit type and
 // optional socket list, used to exercise ImplicitWanted behaviour.
 func socketManager(unitType string, user bool, socketWanted *[]string) *systemdManager {
-	mgr := newSystemd(
+	mgr := newUnit(
 		ResourceName("test "+unitType), unitType, "F", "f.go", false, &[]string{},
 	)
 	mgr.user = user
@@ -48,7 +48,7 @@ func TestImplicitWanted_EmptySocketWanted(t *testing.T) {
 		"service manager with no declared sockets has no implicit services")
 }
 
-func TestSocketServicesByTriggers(t *testing.T) {
+func TestServicesByTriggers(t *testing.T) {
 	tests := []struct {
 		name     string
 		sockets  []string
@@ -86,7 +86,7 @@ func TestSocketServicesByTriggers(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := socketServicesByTriggers(tc.sockets, tc.triggers)
+			got := servicesByTriggers(tc.sockets, tc.triggers)
 			require.ElementsMatch(t, tc.want, got,
 				"socket services should resolve to %v, got %v", tc.want, got)
 			require.Equal(t, len(lo.Uniq(tc.want)), len(got),
@@ -96,7 +96,7 @@ func TestSocketServicesByTriggers(t *testing.T) {
 }
 
 // unwantedManager is a minimal packageManager used to exercise
-// unwantedResources without touching a real systemd instance.
+// unwanted without touching a real systemd instance.
 type unwantedManager struct{}
 
 func (unwantedManager) ResourceName() string             { return "test" }
@@ -113,7 +113,7 @@ func (unwantedManager) GetDependencies() (map[string][]string, error) {
 }
 func (unwantedManager) SaveAsGo([]string) error { return nil }
 
-func TestUnwantedResources_PreservesImplicit(t *testing.T) {
+func TestUnwanted_PreservesImplicit(t *testing.T) {
 	tests := []struct {
 		name      string
 		installed []string
@@ -156,7 +156,7 @@ func TestUnwantedResources_PreservesImplicit(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var pm unwantedManager
-			got := unwantedResources(pm, tc.installed, tc.wanted, tc.implicit, tc.keep)
+			got := unwanted(pm, tc.installed, tc.wanted, tc.implicit, tc.keep)
 			require.ElementsMatch(t, tc.want, got,
 				"unwanted resources should be %v, got %v", tc.want, got)
 		})

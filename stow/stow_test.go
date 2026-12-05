@@ -431,15 +431,15 @@ func TestUnstow_Refolds(t *testing.T) {
 	require.Equal(t, "app2", string(data))
 }
 
-// copyAndRemove preserves content and permissions when rename is not possible.
-func TestCopyAndRemove(t *testing.T) {
+// copyRemove preserves content and permissions when rename is not possible.
+func TestCopyRemove(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
 	dst := filepath.Join(dir, "dst")
 	require.NoError(t, os.WriteFile(src, []byte("payload"), 0640))
 	require.NoError(t, os.Chmod(src, 0640))
 
-	require.NoError(t, copyAndRemove(src, dst))
+	require.NoError(t, copyRemove(src, dst))
 
 	data, err := os.ReadFile(dst)
 	require.NoError(t, err)
@@ -761,12 +761,12 @@ func TestExecuteActionsErrors(t *testing.T) {
 
 func TestMoveHelpersErrors(t *testing.T) {
 	dir := t.TempDir()
-	require.Error(t, moveFile(filepath.Join(dir, "missing"), filepath.Join(dir, "dst")))
-	require.Error(t, copyAndRemove(filepath.Join(dir, "missing"), filepath.Join(dir, "dst")))
+	require.Error(t, move(filepath.Join(dir, "missing"), filepath.Join(dir, "dst")))
+	require.Error(t, copyRemove(filepath.Join(dir, "missing"), filepath.Join(dir, "dst")))
 
 	src := filepath.Join(dir, "src")
 	writeFile(t, src, "x")
-	require.Error(t, copyAndRemove(src, filepath.Join(dir, "no-such-dir", "dst")))
+	require.Error(t, copyRemove(src, filepath.Join(dir, "no-such-dir", "dst")))
 }
 
 // Invalid ignore patterns are reported instead of being silently ignored.
@@ -890,12 +890,12 @@ func TestExecuteActionsAdoptMkdirError(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestCopyAndRemoveDirectorySource(t *testing.T) {
+func TestCopyRemoveDirectorySource(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "dir")
 	require.NoError(t, os.MkdirAll(src, 0755))
 
-	require.Error(t, copyAndRemove(src, filepath.Join(dir, "dst")))
+	require.Error(t, copyRemove(src, filepath.Join(dir, "dst")))
 }
 
 func TestHomeDirFallback(t *testing.T) {
@@ -904,19 +904,19 @@ func TestHomeDirFallback(t *testing.T) {
 	require.Error(t, err, "without $HOME there is no home directory")
 }
 
-func TestNormalizeOptionsVerboseWriter(t *testing.T) {
-	opts := normalizeOptions(Options{Verbose: true})
+func TestNormalizeVerboseWriter(t *testing.T) {
+	opts := normalize(Options{Verbose: true})
 	require.Equal(t, os.Stdout, opts.Writer)
 
-	opts = normalizeOptions(Options{})
+	opts = normalize(Options{})
 	require.Nil(t, opts.Writer)
 }
 
-func TestPathInsideRelative(t *testing.T) {
-	require.False(t, pathInside("relative", "/absolute"))
-	require.True(t, pathInside("/a/b", "/a/b"))
-	require.True(t, pathInside("/a/b", "/a/b/c"))
-	require.False(t, pathInside("/a/b", "/a/c"))
+func TestInsideRelative(t *testing.T) {
+	require.False(t, inside("relative", "/absolute"))
+	require.True(t, inside("/a/b", "/a/b"))
+	require.True(t, inside("/a/b", "/a/b/c"))
+	require.False(t, inside("/a/b", "/a/c"))
 }
 
 func TestLstatDanglingPlannedLink(t *testing.T) {

@@ -46,7 +46,7 @@ func BenchmarkDiffManagers(b *testing.B) {
 			for b.Loop() {
 				resetManagerCaches(manager)
 
-				if err := diffPackages(manager, manager.Wanted()); err != nil {
+				if err := diffMgr(manager, manager.Wanted()); err != nil {
 					b.Skip(err)
 				}
 			}

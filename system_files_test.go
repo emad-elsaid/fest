@@ -38,8 +38,8 @@ func TestSystemFilesDir_DuplicateDirectoriesDeduped(t *testing.T) {
 	require.Contains(t, systemFilesDirs, "other")
 }
 
-// TestListSystemDirFilesLastDirWins verifies later directories override earlier ones.
-func TestListSystemDirFilesLastDirWins(t *testing.T) {
+// TestScanSystemDirsLastDirWins verifies later directories override earlier ones.
+func TestScanSystemDirsLastDirWins(t *testing.T) {
 	original := systemFilesDirs
 	defer func() { systemFilesDirs = original }()
 
@@ -55,7 +55,7 @@ func TestListSystemDirFilesLastDirWins(t *testing.T) {
 
 	systemFilesDirs = []string{dir1, dir2}
 
-	files, err := listSystemDirFiles()
+	files, err := scanSystemDirs()
 	require.NoError(t, err)
 
 	targetPaths := make(map[string][]string)
@@ -67,11 +67,11 @@ func TestListSystemDirFilesLastDirWins(t *testing.T) {
 		"the later directory must win the collision")
 }
 
-// TestHashBytes_HasPrefix tests that hashBytes includes "sha256:" prefix
+// TestSha256Sum_HasPrefix tests that sha256Sum includes "sha256:" prefix
 // for hash algorithm identification and forward compatibility
-func TestHashBytes_HasPrefix(t *testing.T) {
+func TestSha256Sum_HasPrefix(t *testing.T) {
 	data := []byte("test content")
-	hash := hashBytes(data)
+	hash := sha256Sum(data)
 
 	// Hash should include "sha256:" prefix for algorithm identification
 	require.True(t, strings.HasPrefix(hash, "sha256:"),
@@ -84,14 +84,14 @@ func TestHashBytes_HasPrefix(t *testing.T) {
 	require.Equal(t, 64, len(hexPart), "SHA256 hex should be 64 characters")
 }
 
-// TestBackupFilePathAndMode verifies the backup path and mode.
-func TestBackupFilePathAndMode(t *testing.T) {
+// TestBackupPathAndMode verifies the backup path and mode.
+func TestBackupPathAndMode(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
 	targetPath := "/etc/hosts"
 	content := []byte("127.0.0.1 localhost")
 
-	relBackupPath, err := backupFile(targetPath, content, 0o600)
+	relBackupPath, err := backup(targetPath, content, 0o600)
 	require.NoError(t, err)
 
 	expected := filepath.Join("backups", "etc", "hosts.backup")
@@ -103,14 +103,14 @@ func TestBackupFilePathAndMode(t *testing.T) {
 	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
 
-// TestBackupFile_KeepsExisting verifies a lost state file cannot overwrite the true original.
-func TestBackupFile_KeepsExisting(t *testing.T) {
+// TestBackup_KeepsExisting verifies a lost state file cannot overwrite the true original.
+func TestBackup_KeepsExisting(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
-	first, err := backupFile("/etc/hosts", []byte("original"), 0o600)
+	first, err := backup("/etc/hosts", []byte("original"), 0o600)
 	require.NoError(t, err)
 
-	second, err := backupFile("/etc/hosts", []byte("deployed"), 0o644)
+	second, err := backup("/etc/hosts", []byte("deployed"), 0o644)
 	require.NoError(t, err)
 	require.Equal(t, first, second)
 
@@ -163,27 +163,27 @@ func TestDeleteBackup_EmptyPathHandling(t *testing.T) {
 	require.NoError(t, err, "Empty path should be handled gracefully")
 }
 
-// TestListSystemDirFiles_EmptyDirHandling tests that empty directory strings
+// TestScanSystemDirs_EmptyDirHandling tests that empty directory strings
 // are skipped properly
-func TestListSystemDirFiles_EmptyDirHandling(t *testing.T) {
+func TestScanSystemDirs_EmptyDirHandling(t *testing.T) {
 	original := systemFilesDirs
 	defer func() { systemFilesDirs = original }()
 
 	systemFilesDirs = []string{"", "", ""}
 
-	files, err := listSystemDirFiles()
+	files, err := scanSystemDirs()
 	require.NoError(t, err)
 	require.Empty(t, files, "Empty directories should be skipped")
 }
 
-// TestListSystemDirFiles_NonexistentDir tests error handling for missing directories
-func TestListSystemDirFiles_NonexistentDir(t *testing.T) {
+// TestScanSystemDirs_NonexistentDir tests error handling for missing directories
+func TestScanSystemDirs_NonexistentDir(t *testing.T) {
 	original := systemFilesDirs
 	defer func() { systemFilesDirs = original }()
 
 	systemFilesDirs = []string{"/this/path/definitely/does/not/exist/12345"}
 
-	files, err := listSystemDirFiles()
+	files, err := scanSystemDirs()
 
 	// Bug: The function returns early on first error, but should it?
 	// Should it collect files from other valid dirs and just warn about bad ones?
@@ -203,7 +203,7 @@ func TestListInstalled_IncludesOrphansInState(t *testing.T) {
 	require.NoError(t, os.WriteFile(target, []byte("old"), 0644))
 
 	require.NoError(t, saveState(&systemFilesState{Version: 1, Files: map[string]fileState{
-		target: {InstalledHash: hashBytes([]byte("old"))},
+		target: {InstalledHash: sha256Sum([]byte("old"))},
 	}}))
 
 	original := systemFilesDirs
@@ -230,7 +230,7 @@ func TestListInstalled_SkipsReplacedOrphans(t *testing.T) {
 	require.NoError(t, os.WriteFile(target, []byte("vendor default"), 0644))
 
 	require.NoError(t, saveState(&systemFilesState{Version: 1, Files: map[string]fileState{
-		target: {InstalledHash: hashBytes([]byte("fest content"))},
+		target: {InstalledHash: sha256Sum([]byte("fest content"))},
 	}}))
 
 	original := systemFilesDirs
@@ -245,8 +245,8 @@ func TestListInstalled_SkipsReplacedOrphans(t *testing.T) {
 		"file replaced by something else must no longer be reported installed")
 }
 
-// TestReadFileWithSudo_RegularFile tests normal file reading without sudo
-func TestReadFileWithSudo_RegularFile(t *testing.T) {
+// TestSudoRead_RegularFile tests normal file reading without sudo
+func TestSudoRead_RegularFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	testFile := filepath.Join(tmpDir, "test.txt")
 	expectedContent := []byte("test content")
@@ -254,14 +254,14 @@ func TestReadFileWithSudo_RegularFile(t *testing.T) {
 	err := os.WriteFile(testFile, expectedContent, 0644)
 	require.NoError(t, err)
 
-	content, err := readFileWithSudo(testFile)
+	content, err := sudoRead(testFile)
 	require.NoError(t, err)
 	require.Equal(t, expectedContent, content)
 }
 
-// TestReadFileWithSudo_NonexistentFile tests error handling for missing files
-func TestReadFileWithSudo_NonexistentFile(t *testing.T) {
-	content, err := readFileWithSudo("/tmp/this-file-does-not-exist-12345.txt")
+// TestSudoRead_NonexistentFile tests error handling for missing files
+func TestSudoRead_NonexistentFile(t *testing.T) {
+	content, err := sudoRead("/tmp/this-file-does-not-exist-12345.txt")
 	require.Error(t, err)
 	require.Nil(t, content)
 }

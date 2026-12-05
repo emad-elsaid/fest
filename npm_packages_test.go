@@ -222,7 +222,7 @@ func TestNpmBugDeclareTrimsSurroundingWhitespace(t *testing.T) {
 		"declared %q must match installed eslint@8.50.0", wantedNpmPackages[0])
 }
 
-func TestReadNpmPackages(t *testing.T) {
+func TestReadNpmRoot(t *testing.T) {
 	root := t.TempDir()
 
 	writePkg := func(dir, contents string) {
@@ -237,7 +237,7 @@ func TestReadNpmPackages(t *testing.T) {
 	writePkg("versionless", `{"name":"versionless"}`)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, ".bin"), 0o755))
 
-	packages, err := readNpmPackages(root)
+	packages, err := readNpmRoot(root)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{
 		"plain@1.2.3",

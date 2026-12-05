@@ -94,9 +94,9 @@ func intersect(pm packageManager, slice1, slice2 []string) []string {
 	})
 }
 
-// getKeepPackages returns a map of packages to keep based on wanted packages and their dependencies.
+// keepPackages returns a map of packages to keep based on wanted packages and their dependencies.
 // This recursively marks all dependencies of wanted packages as packages to keep.
-func getKeepPackages(wanted []string, deps map[string][]string) map[string]bool {
+func keepPackages(wanted []string, deps map[string][]string) map[string]bool {
 	keep := make(map[string]bool)
 	var mark func(string)
 	mark = func(pkg string) {
@@ -151,9 +151,9 @@ func splitNpmVer(pkg string) (name, ver string) {
 	return pkg, ""
 }
 
-// matchWithVersion compares two versioned packages using the provided split function.
+// matchVersion compares two versioned packages using the provided split function.
 // Returns true if names match and either version is empty, "latest", or versions match.
-func matchWithVersion(want, have string, splitFn func(string) (string, string)) bool {
+func matchVersion(want, have string, splitFn func(string) (string, string)) bool {
 	wantName, wantVer := splitFn(want)
 	haveName, haveVer := splitFn(have)
 	if wantName != haveName {
@@ -171,9 +171,9 @@ func isVersionLocked(ver string) bool {
 	return ver != "" && ver != "latest"
 }
 
-// saveAsGoFile generates a Go source file that calls the given function with the provided items.
+// writeGoFile generates a Go source file that calls the given function with the provided items.
 // This is used during the "save" operation to persist system state as declarative Go code.
-func saveAsGoFile(filename, funcName string, items []string) error {
+func writeGoFile(filename, funcName string, items []string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "package main\n\nimport \"github.com/emad-elsaid/fest\"\n\n")
 	fmt.Fprintf(&b, "func init() {\n\tfest.%s(\n", funcName)

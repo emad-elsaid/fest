@@ -81,10 +81,10 @@ func TestOnCommand_ConcurrentRegistration_RaceCondition(t *testing.T) {
 }
 
 // ============================================================
-// Bug 3: executeCallbacks lacks panic recovery
+// Bug 3: runCallbacks lacks panic recovery
 // ============================================================
 
-func TestExecuteCallbacks_PanicingCallback_CrashesProgram(t *testing.T) {
+func TestRunCallbacks_PanicingCallback_CrashesProgram(t *testing.T) {
 	// SETUP: Create a callback map with a panicking callback
 	callbackMap := map[string][]Callback{
 		"test-resource": {
@@ -94,14 +94,14 @@ func TestExecuteCallbacks_PanicingCallback_CrashesProgram(t *testing.T) {
 		},
 	}
 
-	// FIXED: executeCallbacks now recovers from panics
+	// FIXED: runCallbacks now recovers from panics
 	// Unlike the bug where it would crash
 	require.NotPanics(t, func() {
-		executeCallbacks("test-resource", callbackMap, "before")
-	}, "executeCallbacks should recover from panics and not crash")
+		runCallbacks("test-resource", callbackMap, "before")
+	}, "runCallbacks should recover from panics and not crash")
 }
 
-func TestExecuteCallbacks_PanicPreventsSubsequentCallbacks(t *testing.T) {
+func TestRunCallbacks_PanicPreventsSubsequentCallbacks(t *testing.T) {
 	callbackMap := map[string][]Callback{
 		"test-resource": {},
 	}
@@ -115,8 +115,8 @@ func TestExecuteCallbacks_PanicPreventsSubsequentCallbacks(t *testing.T) {
 
 	// FIXED: Panic should be recovered, allowing subsequent callbacks
 	require.NotPanics(t, func() {
-		executeCallbacks("test-resource", callbackMap, "before")
-	}, "executeCallbacks should recover from panics")
+		runCallbacks("test-resource", callbackMap, "before")
+	}, "runCallbacks should recover from panics")
 
 	// FIXED: All callbacks should execute despite panic in callback 2
 	require.Equal(t, []int{1, 3}, executed,
@@ -124,7 +124,7 @@ func TestExecuteCallbacks_PanicPreventsSubsequentCallbacks(t *testing.T) {
 }
 
 // ============================================================
-// Bug 4: syncPackages silently ignores error from ListInstalled
+// Bug 4: syncMgr silently ignores error from ListInstalled
 // ============================================================
 
 type mockPackageManagerWithFailingRefresh struct {
@@ -143,7 +143,7 @@ func (m *mockPackageManagerWithFailingRefresh) Match(w, h string) bool {
 func (m *mockPackageManagerWithFailingRefresh) ListInstalled() ([]string, error) {
 	m.listCallCount++
 	if m.failOnSecond && m.listCallCount == 2 {
-		return nil, errors.New("mock error") // BUG: This error was silently ignored by syncPackages
+		return nil, errors.New("mock error") // BUG: This error was silently ignored by syncMgr
 	}
 	return m.installed, nil
 }
@@ -167,7 +167,7 @@ func (m *mockPackageManagerWithFailingRefresh) GetDependencies() (map[string][]s
 }
 func (m *mockPackageManagerWithFailingRefresh) SaveAsGo(wanted []string) error { return nil }
 
-func TestSyncPackages_ListInstalledErrorAfterInstall_SilentlyIgnored(t *testing.T) {
+func TestSyncMgr_ListInstalledErrorAfterInstall_SilentlyIgnored(t *testing.T) {
 	// SETUP: Mock that fails on second ListInstalled call
 	mock := &mockPackageManagerWithFailingRefresh{
 		installed:    []string{},
@@ -177,13 +177,13 @@ func TestSyncPackages_ListInstalledErrorAfterInstall_SilentlyIgnored(t *testing.
 
 	wanted := []string{"new-package"}
 
-	// FIXED: syncPackages now properly handles error from ListInstalled
+	// FIXED: syncMgr now properly handles error from ListInstalled
 	// Previously: `installed, _ = pm.ListInstalled()`
 	// Now: `installed, err = pm.ListInstalled()` with proper error handling
-	err := syncPackages(mock, wanted)
+	err := syncMgr(mock, wanted)
 
 	// This test now fails correctly - the error is properly returned
-	require.Error(t, err, "syncPackages should return error from ListInstalled refresh")
+	require.Error(t, err, "syncMgr should return error from ListInstalled refresh")
 	require.Equal(t, "mock error", err.Error())
 
 	// Verify the second call actually failed
@@ -192,27 +192,27 @@ func TestSyncPackages_ListInstalledErrorAfterInstall_SilentlyIgnored(t *testing.
 }
 
 // Registering hooks via Before/After is guarded by the callbacks mutex, but
-// executeCallbacks reads callbacks.before / callbacks.after directly, with no
+// runCallbacks reads callbacks.before / callbacks.after directly, with no
 // synchronization. A hook registered from any goroutine
 // other than the apply/update goroutine therefore races the map read.
 //
-// Correct behavior: executeCallbacks must synchronize with the same registry
-// mutex. This test holds the write lock and invokes executeCallbacks from
+// Correct behavior: runCallbacks must synchronize with the same registry
+// mutex. This test holds the write lock and invokes runCallbacks from
 // another goroutine; a correctly synchronized implementation blocks until the
 // lock is released, whereas the current implementation returns immediately.
-func TestInterfaceBugExecuteCallbacksReadsRegistryWithoutLock(t *testing.T) {
+func TestInterfaceBugRunCallbacksReadsRegistryWithoutLock(t *testing.T) {
 	callbacks.Lock()
 
 	done := make(chan struct{})
 	go func() {
-		executeCallbacks("interface-bug-sync-check", callbacks.before, "before")
+		runCallbacks("interface-bug-sync-check", callbacks.before, "before")
 		close(done)
 	}()
 
 	select {
 	case <-done:
 		callbacks.Unlock()
-		t.Fatal("executeCallbacks read callbacks.before without acquiring the registry lock; " +
+		t.Fatal("runCallbacks read callbacks.before without acquiring the registry lock; " +
 			"concurrent Before/After registration is a data race")
 	case <-time.After(200 * time.Millisecond):
 		callbacks.Unlock()

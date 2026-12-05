@@ -70,7 +70,7 @@ func (n npmPackages) ListInstalled() ([]string, error) {
 			return []string{}, nil
 		}
 
-		if packages, ok := npmPackagesFromDisk(); ok {
+		if packages, ok := npmFromDisk(); ok {
 			return packages, nil
 		}
 
@@ -98,14 +98,14 @@ func (n npmPackages) ListInstalled() ([]string, error) {
 	})
 }
 
-// npmPackagesFromDisk reads node_modules directly, falling back to false.
-func npmPackagesFromDisk() ([]string, bool) {
+// npmFromDisk reads node_modules directly, falling back to false.
+func npmFromDisk() ([]string, bool) {
 	root, ok := npmGlobalRoot()
 	if !ok {
 		return nil, false
 	}
 
-	packages, err := readNpmPackages(root)
+	packages, err := readNpmRoot(root)
 	if err != nil {
 		return nil, false
 	}
@@ -114,19 +114,19 @@ func npmPackagesFromDisk() ([]string, bool) {
 
 // npmGlobalRoot resolves npm's global node_modules directory.
 func npmGlobalRoot() (string, bool) {
-	if prefix := npmConfiguredPrefix(); prefix != "" {
-		return existingDir(filepath.Join(prefix, "lib", "node_modules"))
+	if prefix := npmPrefix(); prefix != "" {
+		return dirExists(filepath.Join(prefix, "lib", "node_modules"))
 	}
 
-	prefix, ok := npmPrefixFromExecutable()
+	prefix, ok := npmPrefixFromExe()
 	if !ok {
 		return "", false
 	}
-	return existingDir(filepath.Join(prefix, "lib", "node_modules"))
+	return dirExists(filepath.Join(prefix, "lib", "node_modules"))
 }
 
-// npmConfiguredPrefix reads npm's prefix from env and config files.
-func npmConfiguredPrefix() string {
+// npmPrefix reads npm's prefix from env and config files.
+func npmPrefix() string {
 	for _, key := range []string{"NPM_CONFIG_PREFIX", "npm_config_prefix"} {
 		if prefix := os.Getenv(key); prefix != "" {
 			return expandHome(prefix)
@@ -148,8 +148,8 @@ func npmConfiguredPrefix() string {
 	return ""
 }
 
-// npmPrefixFromExecutable derives npm's prefix from its install location.
-func npmPrefixFromExecutable() (string, bool) {
+// npmPrefixFromExe derives npm's prefix from its install location.
+func npmPrefixFromExe() (string, bool) {
 	npmPath, err := exec.LookPath("npm")
 	if err != nil {
 		return "", false
@@ -210,8 +210,8 @@ func expandHome(path string) string {
 	return filepath.Join(home, path[2:])
 }
 
-// existingDir returns dir when it is a directory.
-func existingDir(dir string) (string, bool) {
+// dirExists returns dir when it is a directory.
+func dirExists(dir string) (string, bool) {
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
 		return "", false
@@ -219,8 +219,8 @@ func existingDir(dir string) (string, bool) {
 	return dir, true
 }
 
-// readNpmPackages lists name@version for each package in a node_modules dir.
-func readNpmPackages(root string) ([]string, error) {
+// readNpmRoot lists name@version for each package in a node_modules dir.
+func readNpmRoot(root string) ([]string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
@@ -238,7 +238,7 @@ func readNpmPackages(root string) ([]string, error) {
 			continue
 		}
 
-		if pkg, ok := readNpmPackage(filepath.Join(root, name), name); ok {
+		if pkg, ok := pkgName(filepath.Join(root, name), name); ok {
 			packages = append(packages, pkg)
 		}
 	}
@@ -258,15 +258,15 @@ func readNpmScope(dir, scope string) []string {
 			continue
 		}
 		name := scope + "/" + entry.Name()
-		if pkg, ok := readNpmPackage(filepath.Join(dir, entry.Name()), name); ok {
+		if pkg, ok := pkgName(filepath.Join(dir, entry.Name()), name); ok {
 			packages = append(packages, pkg)
 		}
 	}
 	return packages
 }
 
-// readNpmPackage returns name@version from a package's package.json.
-func readNpmPackage(dir, fallbackName string) (string, bool) {
+// pkgName returns name@version from a package's package.json.
+func pkgName(dir, fallbackName string) (string, bool) {
 	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
 	if err != nil {
 		return "", false
@@ -331,10 +331,10 @@ func (n npmPackages) Uninstall(pkgs []string) error {
 			return fmt.Errorf("invalid npm package: empty or whitespace-only name")
 		}
 
-		pkgName, _ := splitNpmVer(pkg)
+		name, _ := splitNpmVer(pkg)
 
-		slog.Info("Uninstalling npm package", "package", pkgName)
-		if err := types.Cmd("npm", "uninstall", "-g", pkgName).Interactive().Error(); err != nil {
+		slog.Info("Uninstalling npm package", "package", name)
+		if err := types.Cmd("npm", "uninstall", "-g", name).Interactive().Error(); err != nil {
 			return err
 		}
 	}
@@ -391,7 +391,7 @@ func (n npmPackages) SaveAsGo(wanted []string) error {
 		return nil
 	}
 
-	if err := saveAsGoFile("npm_packages.go", "NpmPackage", diff); err != nil {
+	if err := writeGoFile("npm_packages.go", "NpmPackage", diff); err != nil {
 		return err
 	}
 	logSuccess(string(ResourceNpmPackages), "file", "npm_packages.go", "count", len(diff))

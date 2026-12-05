@@ -146,13 +146,13 @@ func ParseDepend(depstring string) Depend {
 // version, without considering provisions. It mirrors libalpm's
 // _alpm_depcmp_literal.
 func MatchLiteral(pkg IPackage, dep Depend) bool {
-	return pkg.Name() == dep.Name && depVerCmp(pkg.Version(), dep.Mod, dep.Version)
+	return pkg.Name() == dep.Name && depCmp(pkg.Version(), dep.Mod, dep.Version)
 }
 
 // MatchDependency reports whether pkg satisfies dep, either directly by name
 // and version or through one of the package's provisions.
 func MatchDependency(pkg IPackage, dep Depend) bool {
-	if pkg.Name() == dep.Name && depVerCmp(pkg.Version(), dep.Mod, dep.Version) {
+	if pkg.Name() == dep.Name && depCmp(pkg.Version(), dep.Mod, dep.Version) {
 		return true
 	}
 
@@ -166,7 +166,7 @@ func MatchDependency(pkg IPackage, dep Depend) bool {
 		}
 
 		if provision.Mod == DepModEq && provision.Name == dep.Name &&
-			depVerCmp(provision.Version, dep.Mod, dep.Version) {
+			depCmp(provision.Version, dep.Mod, dep.Version) {
 			return true
 		}
 	}
@@ -174,8 +174,8 @@ func MatchDependency(pkg IPackage, dep Depend) bool {
 	return false
 }
 
-// depVerCmp checks version1 against version2 using the given constraint.
-func depVerCmp(version1 string, mod DepMod, version2 string) bool {
+// depCmp checks version1 against version2 using the given constraint.
+func depCmp(version1 string, mod DepMod, version2 string) bool {
 	if mod == DepModAny {
 		return true
 	}

@@ -128,13 +128,13 @@ func TestDepNames_EmptySlice(t *testing.T) {
 	require.Empty(t, result, "depNames should return empty slice for empty input")
 }
 
-// TestFilterMissing_NilSlice tests filterMissing with nil input
-func TestFilterMissing_NilSlice(t *testing.T) {
-	result := filterMissing(nil)
+// TestMissingDeps_NilSlice tests missingDeps with nil input
+func TestMissingDeps_NilSlice(t *testing.T) {
+	result := missingDeps(nil)
 
 	// Similar edge case: nil slice iteration
-	require.NotNil(t, result, "filterMissing should return non-nil slice")
-	require.Empty(t, result, "filterMissing should return empty slice for nil input")
+	require.NotNil(t, result, "missingDeps should return non-nil slice")
+	require.Empty(t, result, "missingDeps should return empty slice for nil input")
 }
 
 // TestInstallDependencies_EmptyPackageNames demonstrates the bug where

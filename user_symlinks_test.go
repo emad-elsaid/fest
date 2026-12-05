@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestFilterBrokenSymlinks_IgnoreFilesMatchesPartialNames tests that ignore
+// TestBrokenLinks_IgnoreFilesMatchesPartialNames tests that ignore
 // rules match exact file names, not suffixes of them.
-func TestFilterBrokenSymlinks_IgnoreFilesMatchesPartialNames(t *testing.T) {
+func TestBrokenLinks_IgnoreFilesMatchesPartialNames(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	// Create broken symlinks with names similar to ignored files

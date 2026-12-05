@@ -7,7 +7,7 @@ import (
 
 // GroupPackages returns the package names in group across every sync database.
 func GroupPackages(group string) ([]string, error) {
-	list, err := syncDBs()
+	list, err := syncDBList()
 	if err != nil {
 		return nil, err
 	}
@@ -27,7 +27,7 @@ func GroupPackages(group string) ([]string, error) {
 
 // RepoPackageExists reports whether name exists in a sync database.
 func RepoPackageExists(name string) bool {
-	list, err := syncDBs()
+	list, err := syncDBList()
 	if err != nil {
 		return false
 	}
@@ -36,24 +36,24 @@ func RepoPackageExists(name string) bool {
 }
 
 var (
-	syncDBsOnce sync.Once
-	syncDBsList *DBList
-	syncDBsErr  error
+	dbListOnce sync.Once
+	dbList     *DBList
+	dbListErr  error
 )
 
-// syncDBs lazily opens the system's sync databases for read-only lookups.
-func syncDBs() (*DBList, error) {
-	syncDBsOnce.Do(func() {
+// syncDBList lazily opens the system's sync databases for read-only lookups.
+func syncDBList() (*DBList, error) {
+	dbListOnce.Do(func() {
 		conf, err := LoadConfig(DefaultConfigPath, "/")
 		if err != nil {
-			syncDBsErr = err
+			dbListErr = err
 
 			return
 		}
 
 		list, _ := LoadSyncDBs(conf, conf.DBPath, IgnoreMatcher(conf), nil)
-		syncDBsList = list
+		dbList = list
 	})
 
-	return syncDBsList, syncDBsErr
+	return dbList, dbListErr
 }

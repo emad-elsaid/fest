@@ -47,7 +47,7 @@ func SystemdBugFakeSystemctl(t *testing.T) string {
 // callback are visible to the next systemd manager.
 func TestCallbacksInvalidateSystemdCache(t *testing.T) {
 	state := SystemdBugFakeSystemctl(t)
-	invalidateSystemdCaches()
+	invalidateSystemd()
 
 	manager := &systemdManager{
 		resource: ResourceUserServices,
@@ -64,9 +64,9 @@ func TestCallbacksInvalidateSystemdCache(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 
-	executeCallbacks("test", map[string][]Callback{"test": {func() {}}}, "after")
+	runCallbacks("test", map[string][]Callback{"test": {func() {}}}, "after")
 
-	units, err := listSystemdUnits("timer", true)
+	units, err := systemctlUnits("timer", true)
 	require.NoError(t, err)
 	require.Equal(t, []string{"bar"}, units,
 		"the timer manager must see units enabled by a callback")
@@ -74,10 +74,10 @@ func TestCallbacksInvalidateSystemdCache(t *testing.T) {
 
 // TestSystemdBugInstallInvalidatesCache demonstrates that a systemd manager's
 // memoized installed list is never invalidated by Install/Uninstall, so the
-// "refresh after install" in syncPackages silently returns stale data.
+// "refresh after install" in syncMgr silently returns stale data.
 func TestSystemdBugInstallInvalidatesCache(t *testing.T) {
 	SystemdBugFakeSystemctl(t)
-	invalidateSystemdCaches()
+	invalidateSystemd()
 
 	mgr := &systemdManager{
 		resource: ResourceUserServices,

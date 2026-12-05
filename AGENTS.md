@@ -103,7 +103,7 @@ go mod verify        # Verify dependencies
 ### Error Handling
 - `checkFatal(err, msg)` for unrecoverable errors during critical operations
 - `checkWarn(err, msg)` for non-critical errors that shouldn't stop execution
-- `logInfoIf(cond, msg, ...)` / `logIf(cond, level, msg, ...)` for conditional logging
+- `infoIf(cond, msg, ...)` / `logIf(cond, level, msg, ...)` for conditional logging
 - Return errors from functions, let caller decide severity
 - Log errors with structured logging: `slog.Error()`, `slog.Warn()`
 
@@ -165,7 +165,7 @@ All resource managers implement this interface:
   `PhaseBeforeApply`, `PhaseAfterApply`
 
 ### Commands Flow
-**diff**: `PhaseBeforeDiff` → parallel `diffPackages` all managers → `PhaseAfterDiff`
+**diff**: `PhaseBeforeDiff` → parallel `diffMgr` all managers → `PhaseAfterDiff`
 **save**: `PhaseBeforeSave` → parallel `mgr.SaveAsGo` all managers → `PhaseAfterSave`
 **apply**: `PhaseBeforeApply` → sequential sync (with Before/After per manager) → `PhaseAfterApply`
 **update**: `PhaseBeforeUpdate` → sequential `mgr.Update` skip version-locked → `PhaseAfterUpdate`
@@ -193,7 +193,7 @@ stdout, err := types.Cmd("command", "arg1", "arg2").StdoutErr()
 ### Version Handling
 For versioned resources (npm, go packages, ruby gems):
 - Use `splitVer()` or `splitNpmVer()` to parse package@version
-- Use `matchWithVersion()` for flexible matching
+- Use `matchVersion()` for flexible matching
 
 ## Notes for Agents
 - This is a library + CLI tool meant to be imported by the user's Go program
