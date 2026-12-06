@@ -14,6 +14,15 @@ import (
 // levelSuccess is a custom log level for success messages.
 const levelSuccess = slog.Level(2)
 
+// logLevel is the minimum level the handler emits. Debug is opt-in via
+// FEST_DEBUG so normal runs stay quiet.
+var logLevel = func() slog.Level {
+	if os.Getenv("FEST_DEBUG") != "" {
+		return slog.LevelDebug
+	}
+	return slog.LevelInfo
+}()
+
 // levelEmoji maps log levels to their display emoji/icons.
 var levelEmoji = map[slog.Level]string{
 	slog.LevelDebug: "·",
@@ -82,8 +91,8 @@ func newPrettyHandler(w io.Writer) slog.Handler {
 	return &prettyHandler{w: w}
 }
 
-// Enabled returns true for all log levels.
-func (h *prettyHandler) Enabled(_ context.Context, level slog.Level) bool { return true }
+// Enabled reports whether the handler emits the given level.
+func (h *prettyHandler) Enabled(_ context.Context, level slog.Level) bool { return level >= logLevel }
 
 // WithGroup creates a new handler with the given group name.
 func (h *prettyHandler) WithGroup(name string) slog.Handler {

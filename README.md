@@ -121,6 +121,11 @@ go run . save
   - Skips packages locked to a specific version (e.g. `eslint@8.50.0`)
   - Runs a full system upgrade for pacman (nothing is version-locked)
 
+### Environment
+
+- **`FEST_DEBUG`**: Set to any non-empty value to show debug logs. Debug output
+  is hidden by default.
+
 ### Package Management
 
 #### Pacman Packages
