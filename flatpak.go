@@ -1,16 +1,13 @@
 package fest
 
-import "github.com/emad-elsaid/types"
-
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
-	"github.com/samber/lo"
+	"github.com/emad-elsaid/types"
 )
-
-const ResourceFlatpak ResourceName = "Flatpak"
 
 var wantedFlatpak []string
 
@@ -36,14 +33,13 @@ func Flatpak(apps ...string) {
 
 type flatpak struct{}
 
-func (f flatpak) Wanted() []string { return wantedFlatpak }
+func (f flatpak) Wanted() []string { return slices.Clone(wantedFlatpak) }
 
 func (f flatpak) ResourceName() ResourceName   { return ResourceFlatpak }
 func (f flatpak) Match(want, have string) bool { return want == have }
 
 func (f flatpak) ListInstalled() ([]string, error) {
-	if !commandExists("flatpak") {
-		slog.Debug("flatpak is not installed or not available")
+	if missingCmd("flatpak") {
 		return []string{}, nil
 	}
 
@@ -63,17 +59,11 @@ func (f flatpak) ListInstalled() ([]string, error) {
 			apps = append(apps, app)
 		}
 	}
-	return lo.Uniq(apps), nil
-}
-
-func (f flatpak) ListExplicit() ([]string, error) {
-	// For flatpak, all installed apps are explicit
-	return f.ListInstalled()
+	return uniq(apps), nil
 }
 
 func (f flatpak) Install(apps []string) error {
-	if !commandExists("flatpak") {
-		slog.Warn("flatpak is not installed, skipping flatpak installation")
+	if skipMissingCmd("flatpak") {
 		return nil
 	}
 
@@ -88,7 +78,7 @@ func (f flatpak) Install(apps []string) error {
 }
 
 func (f flatpak) Uninstall(apps []string) error {
-	if !commandExists("flatpak") {
+	if skipMissingCmd("flatpak") {
 		return nil
 	}
 
@@ -101,14 +91,8 @@ func (f flatpak) Uninstall(apps []string) error {
 	return nil
 }
 
-func (f flatpak) MarkExplicit([]string) error {
-	// No concept of explicit vs implicit for flatpak user apps
-	return nil
-}
-
 func (f flatpak) Update() error {
-	if !commandExists("flatpak") {
-		slog.Warn("flatpak is not installed, skipping flatpak update")
+	if skipMissingCmd("flatpak") {
 		return nil
 	}
 
@@ -118,11 +102,6 @@ func (f flatpak) Update() error {
 		return fmt.Errorf("failed to update flatpak apps: %w", err)
 	}
 	return nil
-}
-
-func (f flatpak) GetDependencies() (map[string][]string, error) {
-	// Flatpak manages dependencies internally, no need to track them
-	return nil, nil
 }
 
 func (f flatpak) SaveAsGo(wanted []string) error {

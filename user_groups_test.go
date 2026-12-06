@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,17 +17,8 @@ import (
 func TestListInstalled_InconsistentErrorHandling(t *testing.T) {
 	u := userGroups{}
 
-	originalUser := os.Getenv("USER")
-	defer func() {
-		if originalUser == "" {
-			os.Unsetenv("USER")
-			return
-		}
-		os.Setenv("USER", originalUser)
-	}()
-
 	// Set to nonexistent user to trigger error
-	os.Setenv("USER", "nonexistent_user_99999")
+	t.Setenv("USER", "nonexistent_user_99999")
 
 	_, err := u.ListInstalled()
 
@@ -93,23 +83,12 @@ func TestInstall_NoGroupValidation(t *testing.T) {
 		},
 	}
 
-	originalUser := os.Getenv("USER")
-	defer func() {
-		if originalUser == "" {
-			os.Unsetenv("USER")
-			return
-		}
-		os.Setenv("USER", originalUser)
-	}()
+	// A valid username so failures come from group validation, not user lookup.
+	t.Setenv("USER", "testuser")
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			// Verify validation catches invalid group names BEFORE calling sudo
-
-			if originalUser == "" {
-				os.Setenv("USER", "testuser")
-			}
-
 			err := u.Install(tc.groups)
 
 			// Should get validation error, not sudo error
@@ -128,18 +107,7 @@ func TestInstall_NoGroupValidation(t *testing.T) {
 func TestUninstall_NoGroupValidation(t *testing.T) {
 	u := userGroups{}
 
-	originalUser := os.Getenv("USER")
-	defer func() {
-		if originalUser == "" {
-			os.Unsetenv("USER")
-			return
-		}
-		os.Setenv("USER", originalUser)
-	}()
-
-	if originalUser == "" {
-		os.Setenv("USER", "testuser")
-	}
+	t.Setenv("USER", "testuser")
 
 	// Should return validation error BEFORE calling gpasswd
 	err := u.Uninstall([]string{""})
@@ -153,12 +121,6 @@ func TestUninstall_NoGroupValidation(t *testing.T) {
 // removal. gpasswd -d cannot remove a user from their primary group.
 func TestUninstall_NoPrimaryGroupCheck(t *testing.T) {
 	u := userGroups{}
-
-	originalUser := os.Getenv("USER")
-	if originalUser == "" {
-		t.Skip("USER not set")
-	}
-	defer os.Setenv("USER", originalUser)
 
 	primary, err := u.primary(os.Getenv("USER"))
 	if err != nil {
@@ -186,15 +148,6 @@ func TestUninstall_NoPrimaryGroupCheck(t *testing.T) {
 func TestInstall_NoUsernameValidation(t *testing.T) {
 	u := userGroups{}
 
-	originalUser := os.Getenv("USER")
-	defer func() {
-		if originalUser == "" {
-			os.Unsetenv("USER")
-			return
-		}
-		os.Setenv("USER", originalUser)
-	}()
-
 	// BUG: Username is not validated before being passed to command
 	// types.Sudo() might sanitize, but defensive programming says
 	// validate input before use
@@ -211,7 +164,7 @@ func TestInstall_NoUsernameValidation(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			os.Setenv("USER", tc.username)
+			t.Setenv("USER", tc.username)
 
 			err := u.Install([]string{"testgroup"})
 
@@ -226,16 +179,7 @@ func TestInstall_NoUsernameValidation(t *testing.T) {
 func TestUninstall_NoUsernameValidation(t *testing.T) {
 	u := userGroups{}
 
-	originalUser := os.Getenv("USER")
-	defer func() {
-		if originalUser == "" {
-			os.Unsetenv("USER")
-			return
-		}
-		os.Setenv("USER", originalUser)
-	}()
-
-	os.Setenv("USER", "user;id")
+	t.Setenv("USER", "user;id")
 
 	err := u.Uninstall([]string{"testgroup"})
 
@@ -256,7 +200,7 @@ func TestGroup_Deduplication(t *testing.T) {
 	Group("wheel", "audio")
 	require.Equal(t, []string{"docker", "wheel", "audio"}, groups)
 
-	require.Equal(t, len(groups), len(lo.Uniq(groups)))
+	require.Equal(t, len(groups), len(uniq(groups)))
 }
 
 // TestSaveAsGo verifies the shared save helper skips wanted items, drops
@@ -330,7 +274,7 @@ func TestSaveAsGo(t *testing.T) {
 	}
 }
 
-// saveMock implements packageManager with a fixed explicit list.
+// saveMock implements Manager with a fixed explicit list.
 type saveMock struct{ explicit []string }
 
 func (m saveMock) ResourceName() ResourceName                    { return "save-mock" }
@@ -352,29 +296,14 @@ func TestUserGroups_BasicFunctionality(t *testing.T) {
 	require.Equal(t, ResourceUserGroups, u.ResourceName())
 	require.True(t, u.Match("docker", "docker"))
 	require.False(t, u.Match("docker", "wheel"))
-
-	err := u.MarkExplicit([]string{"test"})
-	require.NoError(t, err)
-
-	deps, err := u.GetDependencies()
-	require.NoError(t, err)
-	require.Nil(t, deps)
 }
 
 // Test ListInstalled with missing USER env
 func TestListInstalled_MissingUserEnv(t *testing.T) {
 	u := userGroups{}
 
-	originalUser := os.Getenv("USER")
-	defer func() {
-		if originalUser == "" {
-			os.Unsetenv("USER")
-			return
-		}
-		os.Setenv("USER", originalUser)
-	}()
-
-	os.Unsetenv("USER")
+	// userGroups treats an empty USER exactly like an unset one.
+	t.Setenv("USER", "")
 
 	_, err := u.ListInstalled()
 	require.Error(t, err)
@@ -385,16 +314,8 @@ func TestListInstalled_MissingUserEnv(t *testing.T) {
 func TestInstall_MissingUserEnv(t *testing.T) {
 	u := userGroups{}
 
-	originalUser := os.Getenv("USER")
-	defer func() {
-		if originalUser == "" {
-			os.Unsetenv("USER")
-			return
-		}
-		os.Setenv("USER", originalUser)
-	}()
-
-	os.Unsetenv("USER")
+	// userGroups treats an empty USER exactly like an unset one.
+	t.Setenv("USER", "")
 
 	err := u.Install([]string{"testgroup"})
 	require.Error(t, err)
@@ -405,16 +326,8 @@ func TestInstall_MissingUserEnv(t *testing.T) {
 func TestUninstall_MissingUserEnv(t *testing.T) {
 	u := userGroups{}
 
-	originalUser := os.Getenv("USER")
-	defer func() {
-		if originalUser == "" {
-			os.Unsetenv("USER")
-			return
-		}
-		os.Setenv("USER", originalUser)
-	}()
-
-	os.Unsetenv("USER")
+	// userGroups treats an empty USER exactly like an unset one.
+	t.Setenv("USER", "")
 
 	err := u.Uninstall([]string{"testgroup"})
 	require.Error(t, err)
@@ -438,11 +351,9 @@ func TestPrimary_Trimmed(t *testing.T) {
 func TestListInstalled_FiltersPrimaryGroup(t *testing.T) {
 	u := userGroups{}
 
-	originalUser := os.Getenv("USER")
-	if originalUser == "" {
+	if os.Getenv("USER") == "" {
 		t.Skip("USER not set")
 	}
-	defer os.Setenv("USER", originalUser)
 
 	groups, err := u.ListInstalled()
 	require.NoError(t, err)
@@ -521,16 +432,7 @@ func TestUserGroupsBugListInstalledFiltersWrongPrimaryGroup(t *testing.T) {
 	currentPrimary := UserGroupsBugCurrentPrimary(t)
 	targetUser, targetPrimary := UserGroupsBugPickTargetUser(t, currentPrimary)
 
-	originalUser, hadUser := os.LookupEnv("USER")
-	defer func() {
-		if hadUser {
-			os.Setenv("USER", originalUser)
-		} else {
-			os.Unsetenv("USER")
-		}
-	}()
-
-	os.Setenv("USER", targetUser)
+	t.Setenv("USER", targetUser)
 
 	installed, err := userGroups{}.ListInstalled()
 	require.NoError(t, err)

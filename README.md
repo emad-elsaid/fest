@@ -106,11 +106,12 @@ go run . save
   - Installs missing packages
   - Enables/disables services
   - Deploys system files
-  - Removes unwanted resources (with confirmation)
+  - Removes unwanted resources (with confirmation, or immediately with `-y`)
 
 - **`diff`**: Show what would change without making any modifications
   - Useful for previewing changes before applying
   - Safe to run anytime
+  - Exits 1 when the system differs from the declared state, so it can gate CI
 
 - **`save`**: Capture current system state as Go code
   - Generates `.go` files with function calls that match your system
@@ -120,6 +121,21 @@ go run . save
   - Updates each package manager's declared packages
   - Skips packages locked to a specific version (e.g. `eslint@8.50.0`)
   - Runs a full system upgrade for pacman (nothing is version-locked)
+
+`apply`, `save` and `update` exit 1 when any manager fails, so scripts and CI
+can trust the exit code.
+
+### Non-Interactive Mode
+
+Pass `-y`/`-yes` to auto-confirm every prompt (uninstall confirmations,
+overwriting externally modified files, stow conflicts):
+
+```bash
+go run . apply -y
+```
+
+With `-y`, externally modified tracked files are backed up and then overwritten,
+and stow conflicts overwrite the target file (directories are kept).
 
 ### Environment
 
@@ -288,24 +304,23 @@ fest.OnCommand(fest.PhaseBeforeApply, func() {
 1. **Configuration Phase**: Builds lists of desired state by executing your Go code
 2. **Synchronization Phase**: Compares current state with desired state and applies changes
 
-### Package Manager Interface
+### Manager Interface
 
-All resource types implement the same interface:
+All resource types implement the same small interface, with optional
+capabilities as separate interfaces:
 
 ```go
-type packageManager interface {
-    ResourceName() string
+type Manager interface {
+    ResourceName() ResourceName
     Wanted() []string
     Match(want, have string) bool
     ListInstalled() ([]string, error)
-    ListExplicit() ([]string, error)
     Install(pkgs []string) error
     Uninstall(pkgs []string) error
-    MarkExplicit(pkgs []string) error
-    GetDependencies() (map[string][]string, error)
-    Update() error
-    SaveAsGo(wanted []string) error
 }
+
+// Optional capabilities: ExplicitLister, ExplicitMarker, DependencyTracker,
+// Updater, GoSaver, ImplicitWanter, UninstallPreviewer
 ```
 
 ### State Tracking
@@ -375,7 +390,8 @@ fest.OnCommand(fest.PhaseBeforeApply, func() {
 If you see dependency errors, ensure all required tools are installed:
 
 ```bash
-go run . diff  # Will check and attempt to install missing dependencies
+go run . apply     # Checks dependencies and attempts to install missing ones
+go run . diff      # Checks dependencies without installing anything
 ```
 
 ### Permission Issues
@@ -404,13 +420,27 @@ go run . apply  # Rebuilds state
 
 ## Contributing
 
-Contributions are welcome! This framework is designed to be extended with new package managers and resource types.
+Contributions are welcome! This framework is designed to be extended with new
+package managers and resource types.
 
 To add a new resource manager:
 
-1. Implement the `packageManager` interface
-2. Add it to `allManagers()` in `main.go`
+1. Implement the `Manager` interface (plus optional capabilities as needed)
+2. Add it to `allManagers()` in `main.go`, or register it from your own config
+   with `fest.Register(myManager{})`
 3. Create public functions for users to declare resources
+
+```go
+// Custom managers run after the built-ins during apply/diff/save/update.
+type myManager struct{}
+
+func (m myManager) ResourceName() fest.ResourceName { return "My resource" }
+// ... implement Wanted, Match, ListInstalled, Install, Uninstall
+
+func init() {
+    fest.Register(myManager{})
+}
+```
 
 ## Migration from Ruby Version
 

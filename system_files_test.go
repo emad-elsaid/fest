@@ -10,6 +10,67 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// targetExists must tell existing and missing targets apart, including inside
+// directories the current user cannot traverse (via a privileged test -e).
+func TestTargetExists(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "exists")
+	require.NoError(t, os.WriteFile(existing, nil, 0644))
+
+	got, err := targetExists(existing)
+	require.NoError(t, err)
+	require.True(t, got)
+
+	got, err = targetExists(filepath.Join(dir, "missing"))
+	require.NoError(t, err)
+	require.False(t, got)
+}
+
+// A target inside an unsearchable directory must be classified via the
+// privileged check, not misread as an unreadable file that blocks deployment.
+func TestTargetExistsUnsearchableParent(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+
+	// The stub stands in for sudo: it answers what root would see, since the
+	// test user cannot traverse the directory to check by itself.
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls.log")
+	script := "#!/bin/sh\necho x >> " + calls + "\n[ \"$1\" = -n ] && exit 0\n[ \"$1\" = -v ] && exit 0\nwhile [ $# -gt 1 ]; do shift; done\ncase \"$1\" in *exists) exit 0;; *) exit 1;; esac\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "sudo"), []byte(script), 0755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	parent := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(parent, "exists"), nil, 0644))
+	require.NoError(t, os.Chmod(parent, 0000))
+	t.Cleanup(func() { _ = os.Chmod(parent, 0755) })
+
+	got, err := targetExists(filepath.Join(parent, "exists"))
+	require.NoError(t, err)
+	require.True(t, got, "the privileged check must decide for the unsearchable dir")
+
+	got, err = targetExists(filepath.Join(parent, "missing"))
+	require.NoError(t, err)
+	require.False(t, got, "a missing target must not block deployment")
+
+	called, err := os.ReadFile(calls)
+	require.NoError(t, err)
+	require.NotEmpty(t, string(called), "the privileged check must actually run")
+}
+
+// With -yes, the external-change prompt must converge safely: back up first.
+func TestAskOverwriteAssumeYes(t *testing.T) {
+	original := assumeYes
+	assumeYes = true
+	t.Cleanup(func() { assumeYes = original })
+
+	action, err := askOverwrite("/etc/hosts")
+	require.NoError(t, err)
+	require.Equal(t, "backup", action,
+		"--yes backs up external changes before overwriting")
+}
+
 // TestSystemFilesDir_DuplicateDirectoriesDeduped tests that SystemFilesDir now deduplicates
 func TestSystemFilesDir_DuplicateDirectoriesDeduped(t *testing.T) {
 	// Reset global state
@@ -47,11 +108,11 @@ func TestScanSystemDirsLastDirWins(t *testing.T) {
 	dir1 := filepath.Join(tmpDir, "dir1")
 	dir2 := filepath.Join(tmpDir, "dir2")
 
-	os.MkdirAll(filepath.Join(dir1, "etc"), 0755)
-	os.MkdirAll(filepath.Join(dir2, "etc"), 0755)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir1, "etc"), 0755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir2, "etc"), 0755))
 
-	os.WriteFile(filepath.Join(dir1, "etc", "config"), []byte("version1"), 0644)
-	os.WriteFile(filepath.Join(dir2, "etc", "config"), []byte("version2"), 0644)
+	require.NoError(t, os.WriteFile(filepath.Join(dir1, "etc", "config"), []byte("version1"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir2, "etc", "config"), []byte("version2"), 0644))
 
 	systemFilesDirs = []string{dir1, dir2}
 
@@ -298,7 +359,7 @@ func TestSystemFilesBugListInstalledWhitespaceContent(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0755))
 	// Different content: missing the trailing newline the source declares.
 	require.NoError(t, os.WriteFile(target, []byte("content"), 0644))
-	t.Cleanup(func() { os.RemoveAll("/tmp/" + relDir) })
+	t.Cleanup(func() { _ = os.RemoveAll("/tmp/" + relDir) })
 
 	orig := systemFilesDirs
 	defer func() { systemFilesDirs = orig }()
@@ -331,7 +392,7 @@ func TestSystemFilesBugInstallPartialStateNotPersisted(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(src, rel), []byte("hello"), 0644))
 
 	okTarget := "/" + rel
-	t.Cleanup(func() { os.RemoveAll("/tmp/" + relDir) })
+	t.Cleanup(func() { _ = os.RemoveAll("/tmp/" + relDir) })
 
 	orig := systemFilesDirs
 	defer func() { systemFilesDirs = orig }()

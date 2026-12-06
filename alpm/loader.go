@@ -152,7 +152,7 @@ func readSyncDB(filename string, db *DB, shouldIgnore func(name string, groups [
 	if err != nil {
 		return err
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 
 	tr := tar.NewReader(reader)
 
@@ -265,7 +265,7 @@ func readDesc(path string) (map[string][]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	return parseDesc(file)
 }
@@ -341,7 +341,7 @@ func openDatabase(path string) (io.ReadCloser, error) {
 
 	magic, err := buffered.Peek(6)
 	if err != nil && !errors.Is(err, io.EOF) {
-		file.Close()
+		_ = file.Close()
 
 		return nil, err
 	}
@@ -350,7 +350,7 @@ func openDatabase(path string) (io.ReadCloser, error) {
 	case bytes.HasPrefix(magic, []byte{0x1f, 0x8b}):
 		gzipReader, err := gzip.NewReader(buffered)
 		if err != nil {
-			file.Close()
+			_ = file.Close()
 
 			return nil, err
 		}
@@ -359,7 +359,7 @@ func openDatabase(path string) (io.ReadCloser, error) {
 	case bytes.HasPrefix(magic, []byte{0x28, 0xb5, 0x2f, 0xfd}):
 		zstdReader, err := zstd.NewReader(buffered)
 		if err != nil {
-			file.Close()
+			_ = file.Close()
 
 			return nil, err
 		}
@@ -370,7 +370,7 @@ func openDatabase(path string) (io.ReadCloser, error) {
 	case bytes.HasPrefix(magic, []byte{0xfd, '7', 'z', 'X', 'Z', 0x00}):
 		xzReader, err := xz.NewReader(buffered)
 		if err != nil {
-			file.Close()
+			_ = file.Close()
 
 			return nil, err
 		}

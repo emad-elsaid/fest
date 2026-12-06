@@ -231,7 +231,7 @@ func readIgnoreFile(name string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	var patterns []string
 	scanner := bufio.NewScanner(f)
@@ -518,7 +518,7 @@ func printPlan(opts Options, plan *Plan) {
 		return
 	}
 	for _, act := range plan.Actions {
-		fmt.Fprintln(opts.Writer, act.String())
+		_, _ = fmt.Fprintln(opts.Writer, act.String())
 	}
 }
 
@@ -1067,14 +1067,14 @@ func copyRemove(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, info.Mode().Perm())
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
+		_ = out.Close()
 		return err
 	}
 	if err := out.Close(); err != nil {

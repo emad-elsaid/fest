@@ -35,6 +35,43 @@ func TestIsVersionLocked(t *testing.T) {
 	}
 }
 
+func TestMatchVersion(t *testing.T) {
+	tests := []struct {
+		name     string
+		want     string
+		have     string
+		expected bool
+	}{
+		{"same name no versions", "pkg", "pkg", true},
+		{"want without version matches any", "pkg", "pkg@1.2.3", true},
+		{"have without version matches any", "pkg@1.0", "pkg", true},
+		{"same version matches", "pkg@1.0", "pkg@1.0", true},
+		{"different version does not match", "pkg@1.0", "pkg@2.0", false},
+		{"latest matches concrete", "pkg@latest", "pkg@2.0", true},
+		{"different name does not match", "pkg", "other", false},
+		{"name with at-sign keeps last separator", "a@b", "a@b", true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.expected, matchVersion(tc.want, tc.have, splitVer))
+		})
+	}
+}
+
+// unlockedItems must drop locked specs and keep the rest in order.
+func TestUnlockedItems(t *testing.T) {
+	wanted := []string{"a", "b@1.0.0", "c", "d@latest"}
+	got := unlockedItems(wanted, splitVer)
+	require.Equal(t, []string{"a", "c", "d@latest"}, got)
+}
+
+func TestUniq(t *testing.T) {
+	require.Equal(t, []string{"a", "b"}, uniq([]string{"a", "b", "a", "b", "a"}))
+	require.Empty(t, uniq(nil))
+	require.Equal(t, []string{"x"}, uniq([]string{"x", "x", "x"}))
+}
+
 // TestCommonBugAddUniqueDuplicateItemsWithinOneCall documents that addUnique
 // must not append the same item twice when it is passed more than once in a
 // single call (e.g. fest.Package("vim", "vim")).
@@ -48,6 +85,57 @@ func TestCommonBugAddUniqueDuplicateItemsWithExisting(t *testing.T) {
 	s := []string{"b"}
 	addUnique(&s, "a", "b", "a")
 	require.Equal(t, []string{"b", "a"}, s)
+}
+
+// keepPackages must survive circular and self-referential dependency graphs.
+func TestKeepPackages_Cycles(t *testing.T) {
+	t.Run("circular dependencies are handled", func(t *testing.T) {
+		deps := map[string][]string{
+			"pkg-a": {"pkg-b"},
+			"pkg-b": {"pkg-c"},
+			"pkg-c": {"pkg-a"},
+		}
+		expected := map[string]bool{"pkg-a": true, "pkg-b": true, "pkg-c": true}
+
+		require.Equal(t, expected, keepPackages([]string{"pkg-a"}, deps))
+	})
+
+	t.Run("self-referential dependency is handled", func(t *testing.T) {
+		deps := map[string][]string{"pkg-a": {"pkg-a"}}
+		expected := map[string]bool{"pkg-a": true}
+
+		require.Equal(t, expected, keepPackages([]string{"pkg-a"}, deps))
+	})
+}
+
+func TestSubtractAndIntersect(t *testing.T) {
+	fake := &fakeManager{installed: nil, explicit: nil}
+
+	require.Equal(t, []string{"a", "c"}, subtract(fake, []string{"a", "b", "c"}, []string{"b"}))
+	require.Equal(t, []string{"b"}, intersect(fake, []string{"a", "b"}, []string{"b", "d"}))
+
+	// subtract must not mutate the input slice.
+	in := []string{"a", "b", "c"}
+	_ = subtract(fake, in, []string{"b"})
+	require.Equal(t, []string{"a", "b", "c"}, in)
+}
+
+// writeGoFile must emit a compiling init() that redeclares the saved items.
+func TestWriteGoFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	require.NoError(t, writeGoFile("services.go", "Service", []string{"docker", "sshd"}))
+
+	content, err := os.ReadFile("save_services.go")
+	require.NoError(t, err)
+	require.Contains(t, string(content), "func init() {")
+	require.Contains(t, string(content), "fest.Service(")
+	require.Contains(t, string(content), `"docker",`)
+
+	// writeSaved skips the file entirely when there is nothing to save.
+	require.NoError(t, writeSaved("System services", "no_saves.go", "Service", nil))
+	_, err = os.Stat("save_no_saves.go")
+	require.ErrorIs(t, err, os.ErrNotExist, "nothing to save must not write a file")
 }
 
 func TestEnabledInDirs(t *testing.T) {

@@ -1,15 +1,13 @@
 package fest
 
-import "github.com/emad-elsaid/types"
-
 import (
 	"log/slog"
+	"slices"
 	"strings"
 
+	"github.com/emad-elsaid/types"
 	"github.com/hashicorp/go-version"
 )
-
-const ResourceRubyGems ResourceName = "Ruby gems"
 
 // listGemsRuby enumerates gems installed under the user's home, printing
 // name@version and appending the platform suffix for native (non-ruby) gems.
@@ -47,7 +45,7 @@ func RubyGem(gems ...string) { addUnique(&wantedRubyGems, gems...) }
 
 type rubyGems struct{}
 
-func (r rubyGems) Wanted() []string           { return wantedRubyGems }
+func (r rubyGems) Wanted() []string           { return slices.Clone(wantedRubyGems) }
 func (r rubyGems) ResourceName() ResourceName { return ResourceRubyGems }
 
 // gemVersion drops a native platform suffix from a concrete version.
@@ -164,8 +162,7 @@ func (r rubyGems) compareVer(v1, v2 string) int {
 
 func (r rubyGems) ListInstalled() ([]string, error) {
 	return rubyListCache.getOrSet(func() ([]string, error) {
-		if !commandExists("ruby") {
-			slog.Debug("ruby is not installed or not available")
+		if missingCmd("ruby") {
 			return []string{}, nil
 		}
 
@@ -185,15 +182,10 @@ func (r rubyGems) ListInstalled() ([]string, error) {
 	})
 }
 
-func (r rubyGems) ListExplicit() ([]string, error) {
-	return r.ListInstalled()
-}
-
 func (r rubyGems) Install(gems []string) error {
 	defer rubyListCache.invalidate()
 
-	if !commandExists("gem") {
-		slog.Warn("gem is not installed, skipping Ruby gem installation")
+	if skipMissingCmd("gem") {
 		return nil
 	}
 
@@ -217,7 +209,7 @@ func (r rubyGems) Install(gems []string) error {
 func (r rubyGems) Uninstall(gems []string) error {
 	defer rubyListCache.invalidate()
 
-	if !commandExists("gem") {
+	if skipMissingCmd("gem") {
 		return nil
 	}
 
@@ -238,25 +230,14 @@ func (r rubyGems) Uninstall(gems []string) error {
 	return nil
 }
 
-func (r rubyGems) MarkExplicit([]string) error                   { return nil }
-func (r rubyGems) GetDependencies() (map[string][]string, error) { return nil, nil }
-
 func (r rubyGems) Update() error {
 	defer rubyListCache.invalidate()
 
-	if !commandExists("gem") {
-		slog.Warn("gem is not installed, skipping Ruby gem update")
+	if skipMissingCmd("gem") {
 		return nil
 	}
 
-	var toUpdate []string
-	for _, gem := range r.Wanted() {
-		if _, ver := splitVer(gem); isVersionLocked(ver) {
-			slog.Debug("skipping version-locked Ruby gem", "gem", gem)
-			continue
-		}
-		toUpdate = append(toUpdate, gem)
-	}
+	toUpdate := unlockedItems(r.Wanted(), splitVer)
 	if len(toUpdate) == 0 {
 		slog.Info("No Ruby gems to update")
 		return nil

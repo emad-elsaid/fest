@@ -2,116 +2,80 @@ package fest
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-// Test that binaryModule accepts paths without "/" (Bug #1 fixed)
-func TestBug1_PathWithoutSlashAccepted(t *testing.T) {
-	// This test verifies the fix: we removed the check that rejected paths without "/"
-	// The fix changed the guard from:
-	//   if path == "" || !strings.Contains(path, "/")
-	// to:
-	//   if path == ""
+// buildTool compiles a tiny real Go module and returns its binary path.
+func buildTool(t *testing.T, module string) string {
+	t.Helper()
 
-	// Create a temporary binary to test with
-	tmpDir := t.TempDir()
-	binPath := filepath.Join(tmpDir, "testbin")
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"),
+		[]byte("module "+module+"\n\ngo 1.21\n"), 0644))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "cmd"), 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "cmd", "main.go"),
+		[]byte("package main\nfunc main() {}\n"), 0644))
 
-	// Create a simple executable (the content doesn't matter for this test)
-	if err := os.WriteFile(binPath, []byte("#!/bin/bash\necho test"), 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	g := goPackages{}
-
-	// This should not return an error about "no slash" anymore
-	// Note: It will still fail because the binary isn't a real Go binary,
-	// but it won't fail with "no valid module path found" if path is "example"
-	_, err := g.binaryModule(binPath)
-
-	// We expect an error (because it's not a real Go binary),
-	// but NOT the specific "no valid module path found" error from the slash check
-	if err != nil {
-		// This is expected - the binary isn't real
-		// The important thing is we didn't get rejected for having no slash
-		t.Logf("Expected error for fake binary: %v", err)
-	}
+	bin := filepath.Join(dir, filepath.Base(module))
+	cmd := exec.Command("go", "build", "-o", bin, "./cmd")
+	cmd.Dir = dir
+	require.NoError(t, cmd.Run(), "go build should produce a real binary")
+	return bin
 }
 
-// Test that Uninstall removes ALL matching packages, not just first (Bug #2 fixed)
-func TestBug2_UninstallRemovesAllMatches(t *testing.T) {
-	// This test verifies the fix: we removed the "break" statement
-	// so all matching binaries are removed, not just the first one
-
-	tmpDir := t.TempDir()
-
-	// Create multiple version binaries
-	bin1 := filepath.Join(tmpDir, "tool-v1")
-	bin2 := filepath.Join(tmpDir, "tool-v2")
-
-	if err := os.WriteFile(bin1, []byte("binary1"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bin2, []byte("binary2"), 0755); err != nil {
-		t.Fatal(err)
+// binaryModule reads the module path from a binary the go tool actually built.
+func TestBinaryModule(t *testing.T) {
+	if missingCmd("go") {
+		t.Skip("go not available")
 	}
 
-	// Verify both files exist
-	if _, err := os.Stat(bin1); err != nil {
-		t.Fatal("bin1 should exist")
-	}
-	if _, err := os.Stat(bin2); err != nil {
-		t.Fatal("bin2 should exist")
-	}
-
-	// Simulate the uninstall loop by removing both matching files
-	// (In the real code, this happens inside the for loop that now has no break)
-	pkgPattern := "github.com/user/tool"
-	moduleToBinary := map[string]string{
-		"github.com/user/tool@v1.0.0": filepath.Base(bin1),
-		"github.com/user/tool@v2.0.0": filepath.Base(bin2),
-	}
+	bin := buildTool(t, "example.com/tool")
 
 	g := goPackages{}
-	removedCount := 0
+	spec, err := g.binaryModule(bin)
+	require.NoError(t, err)
+	require.Equal(t, "example.com/tool/cmd@latest", spec,
+		"a locally built binary reports its package path with the devel version mapped to latest")
+}
 
-	// Simulate the fixed loop (without break)
-	for modulePath, binaryName := range moduleToBinary {
-		if g.Match(pkgPattern, modulePath) {
-			binPath := filepath.Join(tmpDir, binaryName)
-			if err := os.Remove(binPath); err != nil && !os.IsNotExist(err) {
-				t.Fatal(err)
-			}
-			removedCount++
-			// NO BREAK HERE - this is the fix!
-		}
-	}
-
-	// Both matches should have been removed
-	if removedCount != 2 {
-		t.Fatalf("Expected 2 binaries removed, got %d", removedCount)
+// Uninstall removes the real binary of the module it names and leaves
+// unrelated binaries alone.
+func TestGoPackages_UninstallRemovesMatchingBinary(t *testing.T) {
+	if missingCmd("go") {
+		t.Skip("go not available")
 	}
 
-	// Verify both files are gone
-	if _, err := os.Stat(bin1); !os.IsNotExist(err) {
-		t.Fatal("bin1 should be removed")
-	}
-	if _, err := os.Stat(bin2); !os.IsNotExist(err) {
-		t.Fatal("bin2 should be removed")
-	}
+	binDir := t.TempDir()
+	t.Setenv("GOBIN", binDir)
+
+	tool := buildTool(t, "example.com/tool")
+	other := buildTool(t, "example.com/other")
+	require.NoError(t, os.Rename(tool, filepath.Join(binDir, "tool")))
+	require.NoError(t, os.Rename(other, filepath.Join(binDir, "other")))
+
+	goListCache.invalidate()
+	g := goPackages{}
+	installed, err := g.ListInstalled()
+	require.NoError(t, err)
+	require.Contains(t, installed, "example.com/tool/cmd@latest")
+	require.Contains(t, installed, "example.com/other/cmd@latest")
+
+	// Unversioned want exercises the fuzzy Match path against tool/cmd@latest.
+	require.NoError(t, g.Uninstall([]string{"example.com/tool/cmd"}))
+
+	_, err = os.Stat(filepath.Join(binDir, "tool"))
+	require.ErrorIs(t, err, os.ErrNotExist, "the matching binary must be removed")
+	_, err = os.Stat(filepath.Join(binDir, "other"))
+	require.NoError(t, err, "unrelated binaries must stay")
 }
 
 // goBin must derive the default binary directory the same way the go command
 // does: $GOBIN if set, otherwise the *first* element of a path-list $GOPATH
 // joined with "bin", otherwise $HOME/go/bin.
-//
-// `GOPATH=/first:/second go env GOBIN` reports "/first/bin", and `go install`
-// places binaries there. The current implementation joins the entire
-// colon-separated list, yielding "/first:/second/bin", a path that never
-// exists, so ListInstalled/Uninstall scan the wrong directory.
 func TestGoPackagesBugGoBinMultiEntryGopath(t *testing.T) {
 	t.Setenv("GOBIN", "")
 	t.Setenv("GOPATH", "/first"+string(os.PathListSeparator)+"/second")

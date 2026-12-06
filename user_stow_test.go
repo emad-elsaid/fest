@@ -5,8 +5,39 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/emad-elsaid/fest/stow"
 	"github.com/stretchr/testify/require"
 )
+
+// In --yes mode, conflicts resolve without prompting: files are overwritten,
+// directories are kept (deleting a tree is never automatic).
+func TestUserStow_HandleConflictAssumeYes(t *testing.T) {
+	original := assumeYes
+	assumeYes = true
+	t.Cleanup(func() { assumeYes = original })
+
+	dir := t.TempDir()
+
+	t.Run("file is removed", func(t *testing.T) {
+		target := filepath.Join(dir, "file")
+		require.NoError(t, os.WriteFile(target, []byte("target"), 0644))
+
+		keep, err := newUserStow().handleConflict(stow.Conflict{TargetPath: target})
+		require.NoError(t, err)
+		require.False(t, keep, "the stow source must win over the target file")
+		_, err = os.Lstat(target)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+
+	t.Run("directory is kept", func(t *testing.T) {
+		target := filepath.Join(dir, "sub")
+		require.NoError(t, os.Mkdir(target, 0755))
+
+		keep, err := newUserStow().handleConflict(stow.Conflict{TargetPath: target})
+		require.NoError(t, err)
+		require.True(t, keep, "removing a whole directory must stay a manual choice")
+	})
+}
 
 // dirs must preserve a symlinked working directory instead of resolving it.
 func TestUserStow_Dirs_SymlinkWorkingDir(t *testing.T) {
@@ -126,10 +157,30 @@ func TestUserStow_DiffDoesNotChangeHome(t *testing.T) {
 		[]byte("set relativenumber\n"), 0644,
 	))
 
-	require.NoError(t, newUserStow().Diff())
+	changes, err := newUserStow().Diff()
+	require.NoError(t, err)
+	require.True(t, changes, "an unstowed dotfile means diff sees changes")
 
-	_, err := os.Lstat(filepath.Join(homeDir, ".vimrc"))
+	_, err = os.Lstat(filepath.Join(homeDir, ".vimrc"))
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestUserStow_DiffNoChanges(t *testing.T) {
+	dotfilesDir, homeDir := withDotfilesEnv(t)
+
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dotfilesDir, "user", ".vimrc"),
+		[]byte("set relativenumber\n"), 0644,
+	))
+
+	// Apply first so everything is stowed.
+	require.NoError(t, newUserStow().Apply())
+
+	changes, err := newUserStow().Diff()
+	require.NoError(t, err)
+	require.False(t, changes, "a fully stowed tree means no changes")
+	_, err = os.Lstat(filepath.Join(homeDir, ".vimrc"))
+	require.NoError(t, err)
 }
 
 // showDiff must not attempt to diff directories; it should report and return.

@@ -1,0 +1,7 @@
+version: "2"
+
+# yay/ is vendored upstream code kept in sync with upstream yay; lint only fest itself.
+linters:
+  exclusions:
+    paths:
+      - yay

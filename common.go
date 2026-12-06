@@ -8,19 +8,38 @@ package fest
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/manifoldco/promptui"
-	"github.com/samber/lo"
 )
 
 // commandExists reports whether name is on PATH.
 func commandExists(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
+}
+
+// missingCmd reports whether name is absent from PATH, logging at debug level.
+func missingCmd(name string) bool {
+	if commandExists(name) {
+		return false
+	}
+	slog.Debug(name + " is not installed or not available")
+	return true
+}
+
+// skipMissingCmd reports whether a mutation should be skipped because name is absent from PATH.
+func skipMissingCmd(name string) bool {
+	if commandExists(name) {
+		return false
+	}
+	slog.Warn(name + " is not installed, skipping")
+	return true
 }
 
 // listCache memoizes the result of an expensive ListInstalled scan so that a
@@ -37,13 +56,14 @@ type listCache struct {
 // with fn, caches the result on success, and returns it. The lock is held for
 // the whole computation so concurrent callers share a single scan. fn must not
 // call back into the same cache or it will deadlock. Errors from fn are
-// returned without caching so a later call retries.
+// returned without caching so a later call retries. Returned slices are copies
+// so callers cannot corrupt the cache.
 func (c *listCache) getOrSet(fn func() ([]string, error)) ([]string, error) {
 	c.Lock()
 	defer c.Unlock()
 
 	if c.cached {
-		return c.result, nil
+		return slices.Clone(c.result), nil
 	}
 
 	result, err := fn()
@@ -53,7 +73,7 @@ func (c *listCache) getOrSet(fn func() ([]string, error)) ([]string, error) {
 
 	c.result = result
 	c.cached = true
-	return result, nil
+	return slices.Clone(c.result), nil
 }
 
 // invalidate drops the cached result after a mutation (install/uninstall).
@@ -64,13 +84,35 @@ func (c *listCache) invalidate() {
 	c.cached = false
 }
 
-// addUnique appends items to target slice, skipping duplicates already present in the slice.
+// addUnique appends items to target, skipping any already present.
 func addUnique(target *[]string, items ...string) {
-	*target = lo.Uniq(append(*target, items...))
+	for _, item := range items {
+		if !slices.Contains(*target, item) {
+			*target = append(*target, item)
+		}
+	}
 }
 
-// askYesNo prompts the user with a yes/no question and returns the boolean result.
+// uniq returns slice without duplicates, preserving first-occurrence order.
+func uniq(items []string) []string {
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	return out
+}
+
+// askYesNo prompts the user with a yes/no question, auto-confirming in --yes mode.
 func askYesNo(question string) (bool, error) {
+	if assumeYes {
+		slog.Info("Auto-confirmed", "question", question)
+		return true, nil
+	}
 	prompt := promptui.Select{
 		Label: question,
 		Items: []string{"No", "Yes"},
@@ -79,18 +121,22 @@ func askYesNo(question string) (bool, error) {
 	return idx == 1, err
 }
 
-// subtract returns elements in slice1 that are not in slice2, using the package manager's Match function.
-func subtract(pm packageManager, slice1, slice2 []string) []string {
-	return lo.Reject(slice1, func(want string, _ int) bool {
-		return lo.ContainsBy(slice2, func(have string) bool { return pm.Match(want, have) })
+// subtract returns elements in slice1 that are not in slice2, using the manager's Match function.
+func subtract(pm Manager, slice1, slice2 []string) []string {
+	return slices.DeleteFunc(slices.Clone(slice1), func(want string) bool {
+		return slices.ContainsFunc(slice2, func(have string) bool { return pm.Match(want, have) })
 	})
 }
 
-// intersect returns elements that appear in both slice1 and slice2, using the package manager's Match function.
-func intersect(pm packageManager, slice1, slice2 []string) []string {
-	return lo.Filter(slice1, func(want string, _ int) bool {
-		return lo.ContainsBy(slice2, func(have string) bool { return pm.Match(want, have) })
-	})
+// intersect returns elements that appear in both slices, using the manager's Match function.
+func intersect(pm Manager, slice1, slice2 []string) []string {
+	var out []string
+	for _, want := range slice1 {
+		if slices.ContainsFunc(slice2, func(have string) bool { return pm.Match(want, have) }) {
+			out = append(out, want)
+		}
+	}
+	return out
 }
 
 // keepPackages returns a map of packages to keep based on wanted packages and their dependencies.
@@ -113,11 +159,19 @@ func keepPackages(wanted []string, deps map[string][]string) map[string]bool {
 	return keep
 }
 
-// requireDir checks if a directory exists, fatally exiting if it doesn't.
-func requireDir(path string) {
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		fatal("Directory does not exist", "path", path)
+// requireDir reports an error when path is not an existing directory.
+func requireDir(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("directory does not exist: %s", path)
+		}
+		return err
 	}
+	if !info.IsDir() {
+		return fmt.Errorf("not a directory: %s", path)
+	}
+	return nil
 }
 
 // splitVer splits a package@version string into package and version parts.
@@ -162,24 +216,49 @@ func matchVersion(want, have string, splitFn func(string) (string, string)) bool
 	return wantVer == "" || wantVer == "latest" || haveVer == "" || haveVer == "latest" || wantVer == haveVer
 }
 
-// isVersionLocked returns true when a version is an explicit pin or constraint
-// rather than empty or "latest". Locked resources must not be updated by the
-// update command so a declared version stays in effect.
+// isVersionLocked reports whether a version is an explicit pin or constraint rather than empty or "latest".
+// Locked resources must not be updated by the update command so a declared version stays in effect.
 func isVersionLocked(ver string) bool {
 	ver = strings.TrimSpace(ver)
 	return ver != "" && ver != "latest"
 }
 
+// unlockedItems returns wanted specs whose version is not locked, per splitFn.
+func unlockedItems(wanted []string, splitFn func(string) (string, string)) []string {
+	var unlocked []string
+	for _, item := range wanted {
+		if _, ver := splitFn(item); isVersionLocked(ver) {
+			slog.Debug("skipping version-locked resource", "resource", item)
+			continue
+		}
+		unlocked = append(unlocked, item)
+	}
+	return unlocked
+}
+
+// writeSaved persists toSave as generated Go code and logs the outcome.
+func writeSaved(rn ResourceName, file, funcName string, toSave []string) error {
+	if len(toSave) == 0 {
+		logSuccess(string(rn))
+		return nil
+	}
+	if err := writeGoFile(file, funcName, toSave); err != nil {
+		return err
+	}
+	logSuccess(string(rn), "file", "save_"+file, "count", len(toSave))
+	return nil
+}
+
 // saveAsGo persists installed resources that are not already wanted. exclude
 // drops resources that must never be declared (e.g. implicit systemd units);
 // transform optionally rewrites each spec (e.g. to strip platform suffixes).
-func saveAsGo(pm packageManager, wanted, exclude []string, file, funcName string, transform func(string) string) error {
-	installed, err := pm.ListExplicit()
+func saveAsGo(pm Manager, wanted, exclude []string, file, funcName string, transform func(string) string) error {
+	explicit, err := explicitOf(pm)
 	if err != nil {
 		return err
 	}
 
-	toSave := subtract(pm, installed, wanted)
+	toSave := subtract(pm, explicit, wanted)
 	if len(exclude) > 0 {
 		toSave = subtract(pm, toSave, exclude)
 	}
@@ -190,16 +269,7 @@ func saveAsGo(pm packageManager, wanted, exclude []string, file, funcName string
 		}
 		toSave = items
 	}
-	if len(toSave) == 0 {
-		logSuccess(string(pm.ResourceName()))
-		return nil
-	}
-
-	if err := writeGoFile(file, funcName, toSave); err != nil {
-		return err
-	}
-	logSuccess(string(pm.ResourceName()), "file", file, "count", len(toSave))
-	return nil
+	return writeSaved(pm.ResourceName(), file, funcName, toSave)
 }
 
 // writeGoFile generates a Go source file that calls the given function with the provided items.

@@ -50,8 +50,9 @@ go mod verify        # Verify dependencies
 
 ```
 /home/emad/code/fest/
-├── main.go               # Entry point: Fest.Main(), CLI commands (apply/save/diff)
-├── interface.go          # Core packageManager interface, Before/After/OnCommand
+├── main.go               # Entry point: Fest.Main(), CLI flags, commands (apply/save/diff/update)
+├── interface.go          # Manager interface + optional capabilities, Before/After/OnCommand, Register
+├── resources.go          # All ResourceName constants
 ├── common.go             # Shared utilities (addUnique, askYesNo, subtract, intersect)
 ├── dependencies.go       # Dependency (tool) checking and installation
 ├── logger.go             # Custom slog pretty handler + log helpers
@@ -74,7 +75,7 @@ go mod verify        # Verify dependencies
 ├── yay/                  # Vendored copy of yay (AUR helper), GPL v3
 │   └── pkg/              # yay internal subpackages (db, dep, settings, sync, ...)
 │       └── db/ialpm/     # yay's db.Executor adapter over the alpm package
-├── docs/                 # GitHub Pages site (index.html, icon.svg, CNAME)
+├── docs/                 # GitHub Pages site (index.html, CNAME)
 ├── example/              # Example user configuration (uses a replace directive)
 ├── go.mod                # Module definition (go 1.26) - github.com/emad-elsaid/fest
 └── *_test.go             # Table-driven tests alongside source files
@@ -86,26 +87,27 @@ go mod verify        # Verify dependencies
 - Package: `package fest`
 - Group imports: stdlib, external, then local (with blank lines between groups)
 - Use `github.com/emad-elsaid/types` for command execution (`types.Cmd()`)
-- Use `github.com/samber/lo` for functional utilities (ContainsBy, Filter, Reject, Without)
+- Use stdlib `slices`/`maps` for functional utilities; `samber/lo` is not a dependency
 
 ### Naming Conventions
-- **Types**: Descriptive types with clear purpose (e.g., `packageManager`, `ResourceName`, `CommandPhase`, `Callback`, `dependency`)
+- **Types**: Descriptive types with clear purpose (e.g., `Manager`, `ResourceName`, `CommandPhase`, `Callback`, `dependency`)
 - **Constants**: PascalCase with prefix (e.g., `ResourcePackages`, `PhaseBeforeApply`)
 - **Public API**: PascalCase exported functions (e.g., `Main()`, `Package()`, `Service()`)
 - **Internal**: Short, descriptive lowercase names (e.g., `pm`, `mgr`, `rn`, `wg`, `wantedX`)
 
 ### Code Organization
 - **Keep functions short**: Break complex logic into smaller functions
-- **Interface-driven design**: All resource managers implement `packageManager` interface
+- **Interface-driven design**: All resource managers implement the `Manager` interface; optional capabilities (`ExplicitLister`, `ExplicitMarker`, `DependencyTracker`, `Updater`, `GoSaver`, `ImplicitWanter`, `UninstallPreviewer`) are separate interfaces
 - **Callback system**: Use `Before()`, `After()`, `OnCommand()` for hooks
 - **Two-phase execution**: Separate diff (preview) from apply (sync)
 
 ### Error Handling
-- `checkFatal(err, msg)` for unrecoverable errors during critical operations
+- Return errors from cmd functions; `Main()` logs and exits non-zero
+- `checkFatal(err, msg)` only at the CLI boundary (`Main` itself); never mid-library
 - `checkWarn(err, msg)` for non-critical errors that shouldn't stop execution
 - `infoIf(cond, msg, ...)` / `logIf(cond, level, msg, ...)` for conditional logging
-- Return errors from functions, let caller decide severity
 - Log errors with structured logging: `slog.Error()`, `slog.Warn()`
+- Exit codes: 0 success (and diff with no changes), 1 on any manager failure or pending diff changes
 
 ### Logging
 - Use structured logging with `log/slog`
@@ -129,6 +131,8 @@ go mod verify        # Verify dependencies
 - Prefer `wg.Go()` over `wg.Add(1)` + `go func()`
 - Run independent package managers in parallel during diff/save
 - Run package managers sequentially during apply (for Before/After callbacks)
+- `Wanted()` returns a copy (`slices.Clone`); never return live backing slices
+- Declaration functions (`Package`, `Service`, ...) mutate globals unsynchronized: call them from `init()` only, never from goroutines or callbacks
 
 ### Testing
 - Use table-driven tests with `t.Run(name, ...)` for multi-case tests
@@ -139,36 +143,44 @@ go mod verify        # Verify dependencies
 ### Dependencies
 - Minimize external dependencies
 - Prefer stdlib when possible
-- Direct deps include: types, color, promptui, lo, go-version, alone,
+- Direct deps include: types, color, promptui, go-version, alone,
   aur, votar, go-pacmanconf, go-srcinfo, gotext (yay), klauspost/compress,
   ulikunitz/xz, testify, gock, cupaloy (testing)
 
 ## Architecture Patterns
 
-### packageManager Interface
-All resource managers implement this interface:
+### Manager Interface
+All resource managers implement the core interface:
 - `ResourceName()` - Human-readable identifier
-- `Wanted()` - User-declared resources
+- `Wanted()` - User-declared resources (returns a copy)
 - `Match(want, have)` - Fuzzy matching for version flexibility
 - `ListInstalled()` - Currently installed resources
-- `ListExplicit()` - Explicitly installed (vs dependencies)
-- `Install()`, `Uninstall()`, `MarkExplicit()` - State mutations
-- `Update()` - Upgrade resources, skipping version-locked ones (nil if unsupported)
-- `GetDependencies()` - Dependency graph (nil if unsupported)
-- `SaveAsGo()` - Generate declarative Go code
+- `Install()`, `Uninstall()` - State mutations
+
+Optional capabilities are separate interfaces, type-asserted where relevant:
+- `ExplicitLister` - distinguishes explicit from dependency resources
+- `ExplicitMarker` - marks resources as explicit
+- `DependencyTracker` - dependency graph
+- `Updater` - upgrade unlocked resources
+- `GoSaver` - generate declarative Go code for save
+- `ImplicitWanter` - resources implicitly triggered by other declarations
+- `UninstallPreviewer` - per-resource uninstall actions for diff output
+
+Users can plug in their own manager with `Register(Manager)`; registered
+managers run after the built-ins.
 
 ### Callback System
 - `Before(ResourceName, Callback)` - Execute before resource sync
 - `After(ResourceName, Callback)` - Execute after resource sync
 - `OnCommand(CommandPhase, Callback)` - Execute at command lifecycle phases
 - `PhaseBeforeDiff`, `PhaseAfterDiff`, `PhaseBeforeSave`, `PhaseAfterSave`,
-  `PhaseBeforeApply`, `PhaseAfterApply`
+  `PhaseBeforeApply`, `PhaseAfterApply`, `PhaseBeforeUpdate`, `PhaseAfterUpdate`
 
 ### Commands Flow
-**diff**: `PhaseBeforeDiff` → parallel `diffMgr` all managers → `PhaseAfterDiff`
-**save**: `PhaseBeforeSave` → parallel `mgr.SaveAsGo` all managers → `PhaseAfterSave`
-**apply**: `PhaseBeforeApply` → sequential sync (with Before/After per manager) → `PhaseAfterApply`
-**update**: `PhaseBeforeUpdate` → sequential `mgr.Update` skip version-locked → `PhaseAfterUpdate`
+**diff**: `PhaseBeforeDiff` → parallel `diffMgr` all managers → `PhaseAfterDiff` (exits 1 when anything differs)
+**save**: `PhaseBeforeSave` → parallel `saveMgr` (GoSaver managers) → `PhaseAfterSave` (exits 1 on failures)
+**apply**: `PhaseBeforeApply` → sequential sync (with Before/After per manager) → `PhaseAfterApply` (exits 1 on failures)
+**update**: `PhaseBeforeUpdate` → sequential `Update` (Updater managers only, skip version-locked) → `PhaseAfterUpdate` (exits 1 on failures)
 
 ### Manager Processing Order (allManagers)
 `systemConfigManager` → `pacman` → `flatpak` → `npmPackages` → `goPackages` →
@@ -178,11 +190,11 @@ All resource managers implement this interface:
 ## Common Operations
 
 ### Adding New Resource Type
-1. Define a `ResourceName` constant (e.g., `ResourceFoo`)
+1. Define a `ResourceName` constant in `resources.go` (e.g., `ResourceFoo`)
 2. Define a global slice for wanted items (e.g., `var wantedFoo []string`)
 3. Create exported function to add items (e.g., `func Foo(items ...string) { addUnique(&wantedFoo, items...) }`)
-4. Implement the `packageManager` interface
-5. Add to `allManagers()` in main.go
+4. Implement the `Manager` interface, plus optional capabilities as needed
+5. Add to `allManagers()` in main.go (or call `Register()` from user code)
 
 ### Command Execution
 Use `github.com/emad-elsaid/types`:

@@ -46,7 +46,7 @@ func BenchmarkDiffManagers(b *testing.B) {
 			for b.Loop() {
 				resetManagerCaches(manager)
 
-				if err := diffMgr(manager, manager.Wanted()); err != nil {
+				if _, err := diffMgr(manager, manager.Wanted()); err != nil {
 					b.Skip(err)
 				}
 			}
@@ -55,7 +55,7 @@ func BenchmarkDiffManagers(b *testing.B) {
 }
 
 // resetManagerCaches clears the caches a manager uses.
-func resetManagerCaches(manager packageManager) {
+func resetManagerCaches(manager Manager) {
 	if p, ok := manager.(*pacman); ok {
 		p.invalidateLocal()
 	}

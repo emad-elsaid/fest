@@ -1,15 +1,14 @@
 package fest
 
-import "github.com/emad-elsaid/types"
-
 import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
-)
 
-const ResourceUserGroups ResourceName = "User groups"
+	"github.com/emad-elsaid/types"
+)
 
 var groups []string
 
@@ -23,7 +22,7 @@ func Group(grps ...string) { addUnique(&groups, grps...) }
 
 type userGroups struct{}
 
-func (u userGroups) Wanted() []string { return groups }
+func (u userGroups) Wanted() []string { return slices.Clone(groups) }
 
 func (u userGroups) ResourceName() ResourceName   { return ResourceUserGroups }
 func (u userGroups) Match(want, have string) bool { return want == have }
@@ -63,10 +62,6 @@ func (u userGroups) ListInstalled() ([]string, error) {
 	}
 
 	return grps, nil
-}
-
-func (u userGroups) ListExplicit() ([]string, error) {
-	return u.ListInstalled()
 }
 
 func (u userGroups) Install(grps []string) error {
@@ -136,7 +131,7 @@ func isValidUsername(username string) bool {
 	for i, c := range username {
 		if i == 0 {
 			// First char must be letter or underscore
-			if !((c >= 'a' && c <= 'z') || c == '_') {
+			if (c < 'a' || c > 'z') && c != '_' {
 				return false
 			}
 		} else if i == len(username)-1 && c == '$' {
@@ -144,17 +139,13 @@ func isValidUsername(username string) bool {
 			continue
 		} else {
 			// Middle chars: alphanumeric, underscore, dash
-			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '-' {
 				return false
 			}
 		}
 	}
 	return true
 }
-
-func (u userGroups) MarkExplicit([]string) error                   { return nil }
-func (u userGroups) Update() error                                 { return nil }
-func (u userGroups) GetDependencies() (map[string][]string, error) { return nil, nil }
 
 func (u userGroups) SaveAsGo(wanted []string) error {
 	return saveAsGo(u, wanted, nil, "groups.go", "Group", nil)

@@ -98,15 +98,16 @@ func (u userStow) apply(adopt bool) error {
 }
 
 // Diff prints the operations stowing would perform without changing anything.
-func (u userStow) Diff() error {
+// It reports whether stowing would do anything at all.
+func (u userStow) Diff() (bool, error) {
 	dotfilesDir, targetDir, err := u.dirs()
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	plan, err := stow.PlanStow("user", u.options(dotfilesDir, targetDir, false))
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	for _, act := range plan.Actions {
@@ -119,7 +120,7 @@ func (u userStow) Diff() error {
 	if len(plan.Actions) == 0 && len(plan.Conflicts) == 0 {
 		logSuccess("Dotfiles")
 	}
-	return nil
+	return len(plan.Actions) > 0 || len(plan.Conflicts) > 0, nil
 }
 
 // resolveConflicts prompts for every conflict in a simulated stow run, handling
@@ -156,11 +157,24 @@ func (u userStow) resolveConflicts(pkg string, opts *stow.Options) error {
 
 // handleConflict asks the user how to resolve a single conflict. It returns
 // true when the target should be left untouched. Overwriting is not offered for
-// directories, which would require deleting a whole tree.
+// directories, which would require deleting a whole tree. In --yes mode the
+// conflict is resolved without prompting: overwrite files, keep directories.
 func (u userStow) handleConflict(conflict stow.Conflict) (bool, error) {
 	items := []string{"Overwrite", "Show diff", "Keep target"}
 	if fi, err := os.Lstat(conflict.TargetPath); err == nil && fi.IsDir() {
 		items = []string{"Show diff", "Keep target"}
+	}
+
+	if assumeYes {
+		if len(items) == 2 {
+			slog.Info("Keeping target directory", "path", conflict.TargetPath)
+			return true, nil
+		}
+		if err := os.Remove(conflict.TargetPath); err != nil && !os.IsNotExist(err) {
+			return false, fmt.Errorf("failed to remove: %w", err)
+		}
+		slog.Info("Removed conflicting file", "path", conflict.TargetPath)
+		return false, nil
 	}
 
 	for {

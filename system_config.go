@@ -1,7 +1,5 @@
 package fest
 
-import "github.com/emad-elsaid/types"
-
 import (
 	"fmt"
 	"log/slog"
@@ -9,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/emad-elsaid/types"
 )
 
 // systemConfigType holds system configuration settings
@@ -115,8 +115,6 @@ func Keyboard(keymap, layout, model, variant, options string) {
 	systemConfig.Variant = variant
 	systemConfig.Options = options
 }
-
-const ResourceSystemConfig ResourceName = "System config"
 
 type systemConfigManager struct{}
 
@@ -266,7 +264,6 @@ func validateConfig(kind, value string) error {
 	return nil
 }
 
-func (s systemConfigManager) ListExplicit() ([]string, error) { return s.ListInstalled() }
 func (s systemConfigManager) Install(configs []string) error {
 	for _, cfg := range configs {
 		kind, value, err := splitConfig(cfg)
@@ -330,13 +327,8 @@ func (s systemConfigManager) Install(configs []string) error {
 	}
 	return nil
 }
+
 func (s systemConfigManager) Uninstall(configs []string) error {
 	slog.Warn("Skipping uninstall for system config", "count", len(configs))
 	return nil
 }
-func (s systemConfigManager) MarkExplicit(configs []string) error { return nil }
-func (s systemConfigManager) Update() error                       { return nil }
-func (s systemConfigManager) GetDependencies() (map[string][]string, error) {
-	return make(map[string][]string), nil
-}
-func (s systemConfigManager) SaveAsGo(wanted []string) error { return nil }

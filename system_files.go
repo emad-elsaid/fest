@@ -1,7 +1,5 @@
 package fest
 
-import "github.com/emad-elsaid/types"
-
 import (
 	"bytes"
 	"fmt"
@@ -11,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/emad-elsaid/types"
 	"github.com/manifoldco/promptui"
 )
 
@@ -46,6 +45,21 @@ func sudoRead(path string) ([]byte, error) {
 		return []byte(output), err
 	}
 	return content, err
+}
+
+// targetExists reports whether path exists, using sudo when the user cannot traverse to it.
+func targetExists(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		return true, nil
+	case os.IsNotExist(err):
+		return false, nil
+	case os.IsPermission(err):
+		return types.Sudo("test", "-e", path).Error() == nil, nil
+	default:
+		return false, err
+	}
 }
 
 // scanSystemFiles returns every source file and the system path it maps to.
@@ -91,8 +105,6 @@ func scanSystemFiles() (map[string]string, error) {
 	return files, nil
 }
 
-const ResourceSystemFiles ResourceName = "System files"
-
 type systemFiles struct{}
 
 func (s systemFiles) ResourceName() ResourceName { return ResourceSystemFiles }
@@ -135,6 +147,7 @@ func (s systemFiles) ListInstalled() ([]string, error) {
 			// to something else now and must not be offered for uninstall.
 			content, readErr := sudoRead(targetPath)
 			if readErr != nil || sha256Sum(content) != entry.InstalledHash {
+				slog.Debug("Cannot confirm tracked file still ours", "path", targetPath, "error", readErr)
 				continue
 			}
 			installed = append(installed, targetPath)
@@ -144,11 +157,13 @@ func (s systemFiles) ListInstalled() ([]string, error) {
 	for srcPath, targetPath := range sourceToTarget {
 		srcContent, err := os.ReadFile(srcPath)
 		if err != nil {
+			slog.Debug("Skipping unreadable source", "path", srcPath, "error", err)
 			continue
 		}
 
 		targetContent, err := sudoRead(targetPath)
 		if err != nil {
+			slog.Debug("Skipping unreadable target", "path", targetPath, "error", err)
 			continue
 		}
 
@@ -159,14 +174,16 @@ func (s systemFiles) ListInstalled() ([]string, error) {
 
 	return installed, nil
 }
-func (s systemFiles) ListExplicit() ([]string, error) { return s.ListInstalled() }
-func (s systemFiles) Install(ops []string) error {
+func (s systemFiles) Install(ops []string) (err error) {
 	state := loadOrInitState()
-	// Persist tracked state even if a later operation fails, so files already
-	// deployed in this run stay restorable/uninstallable.
+	// Persist state after the run so already-deployed files stay restorable; a failed state save after a successful deploy is an error (the file would be untracked).
 	defer func() {
-		if err := saveState(state); err != nil {
-			slog.Warn("Failed to save state", "error", err)
+		if serr := saveState(state); serr != nil {
+			if err != nil {
+				slog.Warn("Failed to save state", "error", serr)
+			} else {
+				err = fmt.Errorf("deployed but failed to record state: %w", serr)
+			}
 		}
 	}()
 
@@ -181,12 +198,8 @@ func (s systemFiles) Install(ops []string) error {
 		if !ok {
 			return fmt.Errorf("source file not found for target: %s", targetPath)
 		}
-		skip, err := s.installFile(state, srcPath, targetPath)
-		if err != nil {
+		if err := s.installFile(state, srcPath, targetPath); err != nil {
 			return err
-		}
-		if skip {
-			continue
 		}
 	}
 	return nil
@@ -211,15 +224,15 @@ func invertMap(m map[string]string) map[string]string {
 	return inverted
 }
 
-// installFile deploys one file, returning true when the user chose to skip it.
-func (s systemFiles) installFile(state *systemFilesState, srcPath, targetPath string) (skip bool, err error) {
+// installFile deploys one file, declining to write when the user chose to skip it.
+func (s systemFiles) installFile(state *systemFilesState, srcPath, targetPath string) error {
 	srcInfo, err := os.Stat(srcPath)
 	if err != nil {
-		return false, fmt.Errorf("failed to stat source file %s: %w", srcPath, err)
+		return fmt.Errorf("failed to stat source file %s: %w", srcPath, err)
 	}
 	content, err := os.ReadFile(srcPath)
 	if err != nil {
-		return false, fmt.Errorf("failed to read source file %s: %w", srcPath, err)
+		return fmt.Errorf("failed to read source file %s: %w", srcPath, err)
 	}
 
 	targetInfo, targetErr := os.Stat(targetPath)
@@ -234,27 +247,40 @@ func (s systemFiles) installFile(state *systemFilesState, srcPath, targetPath st
 	}
 
 	if !tracked {
-		entry = trackOriginal(targetPath, perm)
-	} else if s.resolveExternalChange(targetPath, entry) {
-		return true, nil
+		original, terr := trackOriginal(targetPath, perm)
+		if terr != nil {
+			return terr
+		}
+		entry = original
+	} else if skip, serr := s.resolveExternalChange(targetPath, entry); serr != nil {
+		return serr
+	} else if skip {
+		return nil
 	}
 
 	if err := deployFile(srcPath, targetPath, perm); err != nil {
-		return false, err
+		return err
 	}
 
 	entry.InstalledHash = installedHash(targetPath, content)
 	entry.InstalledAt = nowRFC3339()
 	state.Files[targetPath] = entry
-	return false, nil
+	return nil
 }
 
-// trackOriginal records and backs up a file before fest first overwrites it.
-func trackOriginal(targetPath string, perm os.FileMode) fileState {
+// trackOriginal records and backs up a file before fest first overwrites it; an existing-but-unreadable target is an error so blind overwrites cannot happen.
+func trackOriginal(targetPath string, perm os.FileMode) (fileState, error) {
 	entry := fileState{}
+	exists, err := targetExists(targetPath)
+	if err != nil {
+		return entry, fmt.Errorf("cannot determine state of %s: %w", targetPath, err)
+	}
+	if !exists {
+		return entry, nil
+	}
 	currentContent, err := sudoRead(targetPath)
 	if err != nil {
-		return entry
+		return entry, fmt.Errorf("cannot read existing file %s, refusing to overwrite: %w", targetPath, err)
 	}
 
 	entry.OriginalExists = true
@@ -264,7 +290,7 @@ func trackOriginal(targetPath string, perm os.FileMode) fileState {
 	backupPath, err := backup(targetPath, currentContent, perm)
 	if err != nil {
 		slog.Warn("Failed to backup", "path", targetPath, "error", err)
-		return entry
+		return entry, nil
 	}
 
 	entry.BackupPath = backupPath
@@ -275,41 +301,47 @@ func trackOriginal(targetPath string, perm os.FileMode) fileState {
 	if stored, err := os.ReadFile(backupAbs); err == nil {
 		entry.OriginalHash = sha256Sum(stored)
 	}
-	return entry
+	return entry, nil
 }
 
-// resolveExternalChange prompts when a tracked file was edited outside fest.
-// It returns true when the file should be skipped.
-func (s systemFiles) resolveExternalChange(targetPath string, entry fileState) bool {
+// resolveExternalChange prompts when a tracked file was edited outside fest, returning true when it must be skipped; an existing-but-unreadable target is an error.
+func (s systemFiles) resolveExternalChange(targetPath string, entry fileState) (bool, error) {
+	exists, err := targetExists(targetPath)
+	if err != nil {
+		return false, fmt.Errorf("cannot determine state of %s, refusing to overwrite: %w", targetPath, err)
+	}
+	if !exists {
+		return false, nil
+	}
 	currentContent, err := sudoRead(targetPath)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("cannot verify external changes to %s, refusing to overwrite: %w", targetPath, err)
 	}
 	currentHash := sha256Sum(currentContent)
 	if currentHash == entry.InstalledHash || currentHash == entry.OriginalHash {
-		return false
+		return false, nil
 	}
 
 	action, err := askOverwrite(targetPath)
 	if err != nil {
 		slog.Warn("Failed to prompt for external change, skipping", "path", targetPath, "error", err)
-		return true
+		return true, nil
 	}
 	if action != "backup" {
-		return action == "skip"
+		return action == "skip", nil
 	}
 
 	extPath := filepath.Join(backupsDir(), strings.TrimPrefix(targetPath, "/")+".external.backup")
 	if err := os.MkdirAll(filepath.Dir(extPath), 0755); err != nil {
 		slog.Warn("Failed to create backup dir", "path", extPath, "error", err)
-		return true
+		return true, nil
 	}
 	if err := writeExact(extPath, currentContent, 0600); err != nil {
 		slog.Warn("Failed to back up external changes", "path", extPath, "error", err)
-		return true
+		return true, nil
 	}
 	slog.Info("Backed up external changes", "path", extPath)
-	return false
+	return false, nil
 }
 
 // deployFile installs srcPath to targetPath with the given permissions.
@@ -344,6 +376,11 @@ func installedHash(targetPath string, fallback []byte) string {
 }
 
 func askOverwrite(path string) (string, error) {
+	// --yes converges to the declared content while preserving external edits.
+	if assumeYes {
+		slog.Info("Auto-confirmed", "question", fmt.Sprintf("File %s was modified externally", path))
+		return "backup", nil
+	}
 	prompt := promptui.Select{
 		Label: fmt.Sprintf("File %s was modified externally", path),
 		Items: []string{"Overwrite", "Skip", "Backup external then overwrite"},
@@ -364,8 +401,9 @@ func askOverwrite(path string) (string, error) {
 func (s systemFiles) Uninstall(ops []string) error {
 	state, err := loadState()
 	if err != nil {
-		slog.Warn("Cannot load state - skipping uninstall", "error", err)
-		return nil
+		// Deleting without state knowledge could destroy backups or leave
+		// restored files unrecorded, so refuse rather than guess.
+		return fmt.Errorf("cannot load state, refusing to uninstall system files: %w", err)
 	}
 
 	toDelete := make([]string, 0, len(ops))
@@ -384,7 +422,7 @@ func (s systemFiles) Uninstall(ops []string) error {
 				continue
 			}
 			slog.Info("Restored original", "path", targetPath)
-			deleteBackup(entry.BackupPath)
+			checkWarn(deleteBackup(entry.BackupPath), "Failed to delete backup")
 			delete(state.Files, targetPath)
 		} else {
 			toDelete = append(toDelete, targetPath)
@@ -397,15 +435,12 @@ func (s systemFiles) Uninstall(ops []string) error {
 	}
 
 	if err := saveState(state); err != nil {
-		slog.Warn("Failed to save state", "error", err)
+		return fmt.Errorf("failed to persist state after uninstall: %w", err)
 	}
 	return nil
 }
 
-// deleteBatches removes the given paths with rm -f, splitting them into
-// batches to stay under the OS argument-length limit (ARG_MAX). Batches that
-// fail are logged and skipped; the successfully deleted paths are returned so
-// the caller can update its state.
+// deleteBatches removes the given paths with rm -f in ARG_MAX-safe batches; a failed batch still records paths that vanished (via Lstat, so broken symlinks count) to keep state truthful.
 func deleteBatches(paths []string) []string {
 	const rmBatch = 100
 	deleted := make([]string, 0, len(paths))
@@ -416,16 +451,21 @@ func deleteBatches(paths []string) []string {
 		}
 		batch := paths[i:end]
 		if err := types.Sudo("rm", append([]string{"-f"}, batch...)...).Error(); err != nil {
-			slog.Warn("Failed to delete files", "error", err, "count", len(batch))
+			var survived []string
+			for _, path := range batch {
+				if _, statErr := os.Lstat(path); statErr != nil && os.IsNotExist(statErr) {
+					deleted = append(deleted, path)
+				} else {
+					survived = append(survived, path)
+				}
+			}
+			slog.Warn("Failed to delete files", "error", err, "remaining", survived)
 			continue
 		}
 		deleted = append(deleted, batch...)
 	}
 	return deleted
 }
-
-func (s systemFiles) MarkExplicit(ops []string) error { return nil }
-func (s systemFiles) Update() error                   { return nil }
 
 // UninstallPreview returns what would happen for each file to uninstall
 func (s systemFiles) UninstallPreview(ops []string) map[string]string {
@@ -447,7 +487,3 @@ func (s systemFiles) UninstallPreview(ops []string) map[string]string {
 	}
 	return result
 }
-func (s systemFiles) GetDependencies() (map[string][]string, error) {
-	return make(map[string][]string), nil
-}
-func (s systemFiles) SaveAsGo(wanted []string) error { return nil }

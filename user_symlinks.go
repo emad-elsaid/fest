@@ -15,8 +15,6 @@ import (
 	"github.com/emad-elsaid/types"
 )
 
-const ResourceBrokenSymlinks ResourceName = "Broken symlinks"
-
 var ignoreFiles = []string{
 	"SingletonCookie",
 	"SingletonLock",
@@ -72,11 +70,9 @@ var symlinkCache listCache
 
 type symlinks struct{}
 
-func (s symlinks) ResourceName() ResourceName                    { return ResourceBrokenSymlinks }
-func (s symlinks) Wanted() []string                              { return []string{} }
-func (s symlinks) Match(want, have string) bool                  { return want == have }
-func (s symlinks) GetDependencies() (map[string][]string, error) { return nil, nil }
-func (s symlinks) SaveAsGo([]string) error                       { return nil }
+func (s symlinks) ResourceName() ResourceName   { return ResourceBrokenSymlinks }
+func (s symlinks) Wanted() []string             { return []string{} }
+func (s symlinks) Match(want, have string) bool { return want == have }
 
 // findBrokenSymlinks walks searchPath looking for symlinks and keeps the ones
 // whose target cannot be resolved. The walk is read-only and the scanned
@@ -171,13 +167,7 @@ func (s symlinks) ListInstalled() ([]string, error) {
 	})
 }
 
-func (s symlinks) ListExplicit() ([]string, error) {
-	return s.ListInstalled()
-}
-
-func (s symlinks) Install([]string) error      { return nil }
-func (s symlinks) MarkExplicit([]string) error { return nil }
-func (s symlinks) Update() error               { return nil }
+func (s symlinks) Install([]string) error { return nil }
 
 func (s symlinks) isSystemPath(path string) bool {
 	for _, sysDir := range systemDirs {

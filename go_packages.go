@@ -1,17 +1,16 @@
 package fest
 
-import "github.com/emad-elsaid/types"
-
 import (
 	"debug/buildinfo"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-)
 
-const ResourceGoPackages ResourceName = "Go packages"
+	"github.com/emad-elsaid/types"
+)
 
 var (
 	wantedGoPackages []string
@@ -20,7 +19,7 @@ var (
 
 type goPackages struct{}
 
-func (g goPackages) Wanted() []string { return wantedGoPackages }
+func (g goPackages) Wanted() []string { return slices.Clone(wantedGoPackages) }
 
 func (g goPackages) ResourceName() ResourceName { return ResourceGoPackages }
 
@@ -71,8 +70,7 @@ func (g goPackages) binaryModule(binPath string) (string, error) {
 
 func (g goPackages) ListInstalled() ([]string, error) {
 	return goListCache.getOrSet(func() ([]string, error) {
-		if !commandExists("go") {
-			slog.Debug("go is not installed or not available")
+		if missingCmd("go") {
 			return []string{}, nil
 		}
 
@@ -105,15 +103,10 @@ func (g goPackages) ListInstalled() ([]string, error) {
 	})
 }
 
-func (g goPackages) ListExplicit() ([]string, error) {
-	return g.ListInstalled()
-}
-
 func (g goPackages) Install(pkgs []string) error {
 	defer goListCache.invalidate()
 
-	if !commandExists("go") {
-		slog.Warn("go is not installed, skipping Go package installation")
+	if skipMissingCmd("go") {
 		return nil
 	}
 
@@ -133,7 +126,7 @@ func (g goPackages) Install(pkgs []string) error {
 func (g goPackages) Uninstall(pkgs []string) error {
 	defer goListCache.invalidate()
 
-	if !commandExists("go") {
+	if skipMissingCmd("go") {
 		return nil
 	}
 
@@ -190,25 +183,14 @@ func (g goPackages) Uninstall(pkgs []string) error {
 	return nil
 }
 
-func (g goPackages) MarkExplicit([]string) error                   { return nil }
-func (g goPackages) GetDependencies() (map[string][]string, error) { return nil, nil }
-
 func (g goPackages) Update() error {
 	defer goListCache.invalidate()
 
-	if !commandExists("go") {
-		slog.Warn("go is not installed, skipping Go package update")
+	if skipMissingCmd("go") {
 		return nil
 	}
 
-	var toUpdate []string
-	for _, pkg := range g.Wanted() {
-		if _, ver := splitVer(pkg); isVersionLocked(ver) {
-			slog.Debug("skipping version-locked Go package", "package", pkg)
-			continue
-		}
-		toUpdate = append(toUpdate, pkg)
-	}
+	toUpdate := unlockedItems(g.Wanted(), splitVer)
 	if len(toUpdate) == 0 {
 		slog.Info("No Go packages to update")
 		return nil

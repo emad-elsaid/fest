@@ -11,96 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Test removed: Dead code was deleted from main.go
-// The redundant error check has been removed
-
-// TestCmdSave_CreatesStowDir verifies that cmdSave now auto-creates the stowDir
-func TestCmdSave_CreatesStowDir(t *testing.T) {
-	// FIXED: Main now creates stowDir if it doesn't exist
-	//   if err := os.MkdirAll(stowDir, 0755); err != nil {
-	//       checkFatal(err, "Failed to create stow directory")
-	//   }
-
-	tmpDir := t.TempDir()
-	nonExistentPath := filepath.Join(tmpDir, "user")
-
-	// Verify directory doesn't exist initially
-	if _, err := os.Stat(nonExistentPath); !os.IsNotExist(err) {
-		t.Fatal("Test setup failed: directory should not exist")
-	}
-
-	// Simulate what cmdSave does
-	err := os.MkdirAll(nonExistentPath, 0755)
-	require.NoError(t, err, "MkdirAll should create directory")
-
-	// Verify directory was created
-	stat, err := os.Stat(nonExistentPath)
-	require.NoError(t, err, "Directory should exist after MkdirAll")
-	require.True(t, stat.IsDir(), "Path should be a directory")
-}
-
-// TestMain_ExtraArgumentsWarning verifies that Main() now warns about extra arguments
-func TestMain_ExtraArgumentsWarning(t *testing.T) {
-	// FIXED: Main now warns about extra arguments
-	//   if len(args) > 1 {
-	//       slog.Warn("Extra arguments ignored", "arguments", args[1:])
-	//   }
-
-	// Simulate the check
-	testArgs := []string{"diff", "--verbose", "unexpected"}
-
-	// The fix: extra arguments are detected and a warning should be logged
-	command := testArgs[0]
-	hasExtraArgs := len(testArgs) > 1
-
-	require.Equal(t, "diff", command)
-	require.True(t, hasExtraArgs, "Should detect extra arguments")
-	require.Equal(t, []string{"--verbose", "unexpected"}, testArgs[1:],
-		"Extra arguments should be available for warning message")
-}
-
-// TestCheckDependencies_HelpFirst verifies help is now checked before dependency check
-func TestCheckDependencies_HelpFirst(t *testing.T) {
-	// FIXED: Main now checks for help BEFORE checkDependencies()
-	//   if command == "help" || command == "--help" || command == "-h" {
-	//       usage()
-	//       return
-	//   }
-	//   checkFatal(checkDependencies(), "Dependency check failed")
-
-	// Simulate the flow
-	dependencyCheckShouldBeCalled := true
-
-	testCases := []struct {
-		command         string
-		shouldCheckDeps bool
-		shouldShowUsage bool
-	}{
-		{"help", false, true},
-		{"--help", false, true},
-		{"-h", false, true},
-		{"apply", true, false},
-		{"diff", true, false},
-		{"save", true, false},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.command, func(t *testing.T) {
-			// Early return for help commands means deps are NOT checked
-			if tc.command == "help" || tc.command == "--help" || tc.command == "-h" {
-				dependencyCheckShouldBeCalled = false
-				require.False(t, dependencyCheckShouldBeCalled,
-					"Help command should NOT trigger dependency check")
-				return
-			}
-
-			// All other commands proceed to dependency check
-			require.True(t, tc.shouldCheckDeps,
-				"Non-help commands should check dependencies")
-		})
-	}
-}
-
 // TestMainBugHelperProcess is the child half of the help-flag test. It
 // re-executes this test binary with a controlled os.Args and invokes Main(),
 // which reads flags and may call os.Exit, so it cannot be run in-process.
@@ -139,4 +49,91 @@ func TestMainBugHelpFlagsPrintFestUsage(t *testing.T) {
 				"fest %s must print fest's usage, not the flag package's stub banner", arg)
 		})
 	}
+}
+
+func TestRequireDir(t *testing.T) {
+	tmp := t.TempDir()
+
+	require.NoError(t, requireDir(tmp))
+
+	err := requireDir(filepath.Join(tmp, "missing"))
+	require.ErrorContains(t, err, "does not exist")
+
+	file := filepath.Join(tmp, "file")
+	require.NoError(t, os.WriteFile(file, nil, 0644))
+	err = requireDir(file)
+	require.ErrorContains(t, err, "not a directory")
+}
+
+// With -yes, confirmations must succeed without a terminal.
+func TestAskYesNoAssumeYes(t *testing.T) {
+	original := assumeYes
+	assumeYes = true
+	t.Cleanup(func() { assumeYes = original })
+
+	confirmed, err := askYesNo("Proceed?")
+	require.NoError(t, err)
+	require.True(t, confirmed)
+}
+
+// Regression: flag stops at the first non-flag argument, so `apply -y` needs
+// the flag extracted from argv before flag.Parse ever sees the command.
+func TestExtractYesFlag(t *testing.T) {
+	original := assumeYes
+	assumeYes = false
+	t.Cleanup(func() { assumeYes = original })
+
+	got := extractYesFlag([]string{"fest", "apply", "-y"})
+	require.Equal(t, []string{"fest", "apply"}, got)
+	require.True(t, assumeYes, "the flag must be honored after the command")
+
+	assumeYes = false
+	got = extractYesFlag([]string{"fest", "-yes", "apply", "--arg"})
+	require.Equal(t, []string{"fest", "apply", "--arg"}, got)
+	require.True(t, assumeYes, "the flag must be honored before the command")
+
+	assumeYes = false
+	got = extractYesFlag([]string{"fest", "diff"})
+	require.Equal(t, []string{"fest", "diff"}, got)
+	require.False(t, assumeYes, "no flag, no auto-confirm")
+}
+
+// allManagers must keep the documented processing order: the built-in prefix
+// is fixed and registered managers may only append after it.
+func TestAllManagers_Order(t *testing.T) {
+	builtinOrder := []ResourceName{
+		ResourceSystemConfig,
+		ResourcePackages,
+		ResourceFlatpak,
+		ResourceNpmPackages,
+		ResourceGoPackages,
+		ResourceRubyGems,
+		ResourceUserGroups,
+		ResourceBrokenSymlinks,
+		ResourceSystemFiles,
+		ResourceUserServices,
+		ResourceUserTimers,
+		ResourceUserSockets,
+		ResourceSystemServices,
+		ResourceSystemTimers,
+		ResourceSystemSockets,
+	}
+
+	registerMu.Lock()
+	registered := registeredMgrs
+	registeredMgrs = nil
+	registerMu.Unlock()
+	t.Cleanup(func() {
+		registerMu.Lock()
+		registeredMgrs = registered
+		registerMu.Unlock()
+	})
+
+	managers := allManagers()
+	require.GreaterOrEqual(t, len(managers), len(builtinOrder))
+	names := make([]ResourceName, len(builtinOrder))
+	for i, mgr := range managers[:len(builtinOrder)] {
+		names[i] = mgr.ResourceName()
+	}
+	require.Equal(t, builtinOrder, names)
 }

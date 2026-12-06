@@ -3,65 +3,91 @@ package fest
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
-
-	"github.com/samber/lo"
 )
 
-// ResourceName represents a package manager resource type identifier.
+// ResourceName represents a resource type identifier used by managers.
 type ResourceName string
 
-// packageManager defines the interface that all resource managers must implement.
-// Each manager handles a specific type of system resource (packages, services, files, etc.).
-type packageManager interface {
+// Manager is the minimal interface every resource manager implements.
+// Optional capabilities are separate interfaces, type-asserted as needed.
+type Manager interface {
 	// ResourceName returns a human-readable identifier for this resource type.
 	ResourceName() ResourceName
 
-	// Wanted returns the list of desired resources declared by the user.
+	// Wanted returns the desired resources declared by the user.
 	Wanted() []string
 
-	// Match returns true if the want and have strings represent the same resource.
-	// This allows for fuzzy matching (e.g., version flexibility).
+	// Match reports whether want and have refer to the same resource.
 	Match(want, have string) bool
 
 	// ListInstalled returns all currently installed resources of this type.
 	ListInstalled() ([]string, error)
-
-	// ListExplicit returns resources that were explicitly installed (vs dependencies).
-	// Some managers treat all resources as explicit.
-	ListExplicit() ([]string, error)
 
 	// Install installs the given resources.
 	Install(pkgs []string) error
 
 	// Uninstall removes the given resources.
 	Uninstall(pkgs []string) error
+}
 
-	// MarkExplicit marks resources as explicitly installed.
+// ExplicitLister is implemented by managers that tell explicitly requested resources apart from dependencies.
+type ExplicitLister interface {
+	// ListExplicit returns resources that were explicitly installed.
+	ListExplicit() ([]string, error)
+}
+
+// ExplicitMarker marks resources as explicitly installed.
+type ExplicitMarker interface {
+	// MarkExplicit marks the given resources as explicitly installed.
 	MarkExplicit(pkgs []string) error
+}
 
+// DependencyTracker exposes a resource -> dependencies graph.
+type DependencyTracker interface {
 	// GetDependencies returns a map of resource -> dependencies.
-	// Returns nil if dependency tracking is not supported.
 	GetDependencies() (map[string][]string, error)
+}
 
-	// Update upgrades the manager's resources to their latest versions,
-	// skipping any that are locked to a specific version. Managers without
-	// updateable resources return nil.
+// Updater upgrades a manager's unlocked resources to their latest versions.
+type Updater interface {
+	// Update upgrades resources, skipping any that are version-locked.
 	Update() error
+}
 
-	// SaveAsGo generates Go code that declares the given resources.
-	// This is used during the "save" command to persist system state.
+// GoSaver generates Go code declaring the given resources.
+type GoSaver interface {
+	// SaveAsGo persists installed resources so the save command can emit them.
 	SaveAsGo(wanted []string) error
 }
 
-// implicitWanter is implemented by package managers whose resources may appear
-// implicitly because a declared resource triggers them (e.g. a service activated
-// by a declared socket).
-type implicitWanter interface {
+// ImplicitWanter is implemented by managers whose resources may appear implicitly because a declared resource triggers them (e.g. a service activated by a declared socket).
+type ImplicitWanter interface {
+	// ImplicitWanted returns resources implicitly present via other declared resources.
 	ImplicitWanted() []string
 }
 
-// Callback is a function that can be executed before or after a package manager operation.
+// UninstallPreviewer describes what uninstalling each resource would do.
+type UninstallPreviewer interface {
+	// UninstallPreview maps each resource to a human-readable uninstall action.
+	UninstallPreview(ops []string) map[string]string
+}
+
+// registeredMgrs are extra managers added with Register.
+var (
+	registerMu     sync.Mutex
+	registeredMgrs []Manager
+)
+
+// Register adds a custom resource manager, synced after the built-in ones.
+func Register(m Manager) {
+	registerMu.Lock()
+	defer registerMu.Unlock()
+	registeredMgrs = append(registeredMgrs, m)
+}
+
+// Callback is a function executed before or after a manager operation.
 type Callback func()
 
 // callbacks is the single registry for resource and command-phase callbacks.
@@ -76,23 +102,19 @@ var callbacks = struct {
 	phases: make(map[CommandPhase][]Callback),
 }
 
-// Before registers a callback to be executed before the given resource name is synced.
+// Before registers a callback to run before the given resource is synced.
 func Before(resourceName ResourceName, callback Callback) {
 	callbacks.Lock()
 	defer callbacks.Unlock()
 	callbacks.before[string(resourceName)] = append(callbacks.before[string(resourceName)], callback)
 }
 
-// After registers a callback to be executed after the given resource name is synced.
+// After registers a callback to run after the given resource is synced.
 func After(resourceName ResourceName, callback Callback) {
 	callbacks.Lock()
 	defer callbacks.Unlock()
 	callbacks.after[string(resourceName)] = append(callbacks.after[string(resourceName)], callback)
 }
-
-// ============================================================
-// Command Lifecycle Events
-// ============================================================
 
 // CommandPhase represents a phase in the command lifecycle.
 type CommandPhase string
@@ -109,7 +131,7 @@ const (
 	PhaseAfterUpdate  CommandPhase = "after-update"
 )
 
-// OnCommand registers a callback to be executed during the given command phase.
+// OnCommand registers a callback to run during the given command phase.
 func OnCommand(phase CommandPhase, callback Callback) {
 	callbacks.Lock()
 	defer callbacks.Unlock()
@@ -159,8 +181,7 @@ func runCallbacks(resourceName ResourceName, when callbackWhen) {
 	invalidateSystemd()
 }
 
-// runCallbackList runs callbacks in order, recovering panics so one handler
-// cannot break the rest.
+// runCallbackList runs callbacks in order, recovering panics so one handler cannot break the rest.
 func runCallbackList(cbs []Callback, label string) {
 	for i, cb := range cbs {
 		slog.Debug(fmt.Sprintf("Running callback %d/%d for %s", i+1, len(cbs), label))
@@ -176,24 +197,36 @@ func runCallbackList(cbs []Callback, label string) {
 	}
 }
 
-// implicitWanted returns resources that are implicitly present because another
-// declared resource triggers them (e.g. a service activated by a declared
-// socket). These must never be uninstalled. Managers without implicit resources
-// return nil.
-func implicitWanted(pm packageManager) []string {
-	if iw, ok := pm.(implicitWanter); ok {
+// explicitOf returns a manager's explicit resources, falling back to all installed ones.
+func explicitOf(pm Manager) ([]string, error) {
+	if el, ok := pm.(ExplicitLister); ok {
+		return el.ListExplicit()
+	}
+	return pm.ListInstalled()
+}
+
+// depsOf returns a manager's dependency graph, or nil when unsupported.
+func depsOf(pm Manager) (map[string][]string, error) {
+	if dt, ok := pm.(DependencyTracker); ok {
+		return dt.GetDependencies()
+	}
+	return nil, nil
+}
+
+// implicitWanted returns resources implicitly triggered by other declared resources; these must never be uninstalled.
+func implicitWanted(pm Manager) []string {
+	if iw, ok := pm.(ImplicitWanter); ok {
 		return iw.ImplicitWanted()
 	}
 	return nil
 }
 
-// unwanted returns installed resources that are neither explicitly
-// wanted, implicitly wanted, nor kept as a dependency of a wanted resource.
-func unwanted(pm packageManager, installed, wanted, implicit []string, keep map[string]bool) []string {
+// unwanted returns installed resources that are neither explicitly wanted, implicitly wanted, nor kept as a dependency of a wanted resource.
+func unwanted(pm Manager, installed, wanted, implicit []string, keep map[string]bool) []string {
 	var toUninstall []string
 	for _, installedPkg := range installed {
-		isWanted := lo.ContainsBy(wanted, func(w string) bool { return pm.Match(w, installedPkg) }) ||
-			lo.ContainsBy(implicit, func(w string) bool { return pm.Match(w, installedPkg) })
+		isWanted := slices.ContainsFunc(wanted, func(w string) bool { return pm.Match(w, installedPkg) }) ||
+			slices.ContainsFunc(implicit, func(w string) bool { return pm.Match(w, installedPkg) })
 		if !isWanted && !keep[installedPkg] {
 			toUninstall = append(toUninstall, installedPkg)
 		}
@@ -202,12 +235,12 @@ func unwanted(pm packageManager, installed, wanted, implicit []string, keep map[
 }
 
 // planInstall returns what to install and mark, plus the installed snapshot.
-func planInstall(pm packageManager, wanted []string) (install, mark, installed []string, err error) {
+func planInstall(pm Manager, wanted []string) (install, mark, installed []string, err error) {
 	installed, err = pm.ListInstalled()
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	explicit, err := pm.ListExplicit()
+	explicit, err := explicitOf(pm)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -217,21 +250,17 @@ func planInstall(pm packageManager, wanted []string) (install, mark, installed [
 }
 
 // planUninstall refreshes installed state and returns resources no longer wanted.
-func planUninstall(pm packageManager, wanted []string) ([]string, error) {
-	deps, err := pm.GetDependencies()
-	if err != nil {
-		return nil, err
-	}
+func planUninstall(pm Manager, wanted []string) ([]string, error) {
 	installed, err := pm.ListInstalled()
 	if err != nil {
 		return nil, err
 	}
-	return unwantedFor(pm, wanted, installed, deps), nil
+	return planUninstallFrom(pm, wanted, installed)
 }
 
 // planUninstallFrom is planUninstall with a pre-fetched installed snapshot.
-func planUninstallFrom(pm packageManager, wanted, installed []string) ([]string, error) {
-	deps, err := pm.GetDependencies()
+func planUninstallFrom(pm Manager, wanted, installed []string) ([]string, error) {
+	deps, err := depsOf(pm)
 	if err != nil {
 		return nil, err
 	}
@@ -239,14 +268,16 @@ func planUninstallFrom(pm packageManager, wanted, installed []string) ([]string,
 }
 
 // unwantedFor applies dependency-aware keep rules to a wanted/installed pair.
-func unwantedFor(pm packageManager, wanted, installed []string, deps map[string][]string) []string {
+func unwantedFor(pm Manager, wanted, installed []string, deps map[string][]string) []string {
 	keep := keepPackages(wanted, deps)
 	return unwanted(pm, installed, wanted, implicitWanted(pm), keep)
 }
 
-// syncMgr syncs the system state with wanted packages.
-// It installs missing packages, marks implicit packages as explicit, and optionally removes unwanted ones.
-func syncMgr(pm packageManager, wanted []string) error {
+// confirmRemoval is the uninstall confirmation prompt; tests stub it.
+var confirmRemoval = askYesNo
+
+// syncMgr syncs the system state with wanted resources: installs missing ones, marks implicit ones as explicit, and removes unwanted ones after confirmation.
+func syncMgr(pm Manager, wanted []string) error {
 	rn := pm.ResourceName()
 
 	toInstall, toMark, _, err := planInstall(pm, wanted)
@@ -254,9 +285,15 @@ func syncMgr(pm packageManager, wanted []string) error {
 		return err
 	}
 	if len(toMark) > 0 {
-		slog.Info("Marking "+string(rn)+" as explicit", "count", len(toMark))
-		if err := pm.MarkExplicit(toMark); err != nil {
-			return err
+		// A manager that lists explicit resources but cannot mark them would promise marks in diff and silently skip them in apply.
+		marker, ok := pm.(ExplicitMarker)
+		if !ok {
+			slog.Warn("Cannot mark "+string(rn)+" as explicit: manager does not support marking", "count", len(toMark))
+		} else {
+			slog.Info("Marking "+string(rn)+" as explicit", "count", len(toMark))
+			if err := marker.MarkExplicit(toMark); err != nil {
+				return err
+			}
 		}
 	}
 	if len(toInstall) > 0 {
@@ -275,7 +312,7 @@ func syncMgr(pm packageManager, wanted []string) error {
 		return nil
 	}
 	slog.Info("Found unnecessary "+string(rn), "count", len(toUninstall), string(rn), toUninstall)
-	confirm, err := askYesNo("Do you want to uninstall these " + string(rn) + "?")
+	confirm, err := confirmRemoval("Do you want to uninstall these " + string(rn) + "?")
 	if err != nil {
 		slog.Warn("Failed to confirm removal, skipping", "resource", string(rn), "error", err)
 		return nil
@@ -292,38 +329,34 @@ func syncMgr(pm packageManager, wanted []string) error {
 	return nil
 }
 
-// diffMgr shows what would change without making changes.
-// This is used by the "diff" command to preview operations.
-func diffMgr(pm packageManager, wanted []string) error {
+// diffMgr previews what sync would change without touching the system; it reports whether anything differs.
+func diffMgr(pm Manager, wanted []string) (bool, error) {
 	rn := pm.ResourceName()
 
 	toInstall, toMark, installed, err := planInstall(pm, wanted)
 	if err != nil {
-		return err
+		return false, err
 	}
 	toUninstall, err := planUninstallFrom(pm, wanted, installed)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(toInstall) == 0 && len(toMark) == 0 && len(toUninstall) == 0 {
 		logSuccess(string(rn))
-		return nil
+		return false, nil
 	}
 
 	infoIf(len(toInstall) > 0, "Would install "+string(rn), "count", len(toInstall), "items", toInstall)
 	infoIf(len(toMark) > 0, "Would mark "+string(rn)+" as explicit", "count", len(toMark), "items", toMark)
 
-	// Show detailed uninstall preview for system files
-	if rn == ResourceSystemFiles && len(toUninstall) > 0 {
-		if sf, ok := pm.(systemFiles); ok {
-			preview := sf.UninstallPreview(toUninstall)
-			for _, path := range toUninstall {
-				action := preview[path]
-				slog.Info("Would uninstall "+string(rn), "path", path, "action", action)
-			}
+	// Managers that can preview uninstall actions get one log line per resource.
+	if previewer, ok := pm.(UninstallPreviewer); ok && len(toUninstall) > 0 {
+		preview := previewer.UninstallPreview(toUninstall)
+		for _, path := range toUninstall {
+			slog.Info("Would uninstall "+string(rn), "path", path, "action", preview[path])
 		}
 	} else {
 		infoIf(len(toUninstall) > 0, "Would uninstall "+string(rn), "count", len(toUninstall), "items", toUninstall)
 	}
-	return nil
+	return true, nil
 }

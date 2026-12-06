@@ -6,21 +6,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/emad-elsaid/types"
-	"github.com/samber/lo"
-)
-
-const (
-	ResourceSystemServices ResourceName = "System services"
-	ResourceSystemTimers   ResourceName = "System timers"
-	ResourceSystemSockets  ResourceName = "System sockets"
-	ResourceUserServices   ResourceName = "User services"
-	ResourceUserTimers     ResourceName = "User timers"
-	ResourceUserSockets    ResourceName = "User sockets"
 )
 
 var (
@@ -87,14 +78,12 @@ type systemdManager struct {
 }
 
 func (s systemdManager) ResourceName() ResourceName   { return s.resource }
-func (s systemdManager) Wanted() []string             { return *s.wanted }
+func (s systemdManager) Wanted() []string             { return slices.Clone(*s.wanted) }
 func (s systemdManager) Match(want, have string) bool { return want == have }
 
 func (s *systemdManager) ListInstalled() ([]string, error) {
 	return systemctlUnits(s.unitType, s.user)
 }
-
-func (s *systemdManager) ListExplicit() ([]string, error) { return s.ListInstalled() }
 
 // invalidate clears the shared unit list after a mutation.
 func (s *systemdManager) invalidate() {
@@ -129,10 +118,6 @@ func (s *systemdManager) unitCommand(verb string, units []string) error {
 
 	return types.Sudo("systemctl", args...).Interactive().Error()
 }
-
-func (s *systemdManager) MarkExplicit([]string) error                   { return nil }
-func (s *systemdManager) Update() error                                 { return nil }
-func (s *systemdManager) GetDependencies() (map[string][]string, error) { return nil, nil }
 
 // ImplicitWanted returns service units that are already present because a
 // declared socket activates them (socket activation). These are implicitly
@@ -173,10 +158,14 @@ func triggerServices(sock string, user bool) []string {
 	if err != nil || strings.TrimSpace(stdout) == "" {
 		return nil
 	}
-	return lo.FilterMap(strings.Fields(stdout), func(unit string, _ int) (string, bool) {
-		unit = strings.TrimSuffix(unit, ".service")
-		return unit, unit != ""
-	})
+
+	var svcs []string
+	for _, unit := range strings.Fields(stdout) {
+		if unit = strings.TrimSuffix(unit, ".service"); unit != "" {
+			svcs = append(svcs, unit)
+		}
+	}
+	return svcs
 }
 
 // servicesByTriggers resolves the service activated by each socket using
@@ -191,7 +180,7 @@ func servicesByTriggers(sockets []string, triggers map[string][]string) []string
 		}
 		services = append(services, next...)
 	}
-	return lo.Uniq(services)
+	return uniq(services)
 }
 
 // systemdUnitCache memoizes enabled unit files for one systemd scope.
@@ -216,7 +205,7 @@ func (c *systemdUnitCache) list(unitType string) ([]string, error) {
 		return nil, c.err
 	}
 
-	return c.units[unitType], nil
+	return slices.Clone(c.units[unitType]), nil
 }
 
 // invalidate drops the cached result.
@@ -450,7 +439,7 @@ func wantsDir(name string) bool {
 
 // inDirs reports whether path lives directly in one of dirs.
 func inDirs(path string, dirs []string) bool {
-	return lo.Contains(dirs, filepath.Dir(path))
+	return slices.Contains(dirs, filepath.Dir(path))
 }
 
 // splitUnit splits "foo.service" into "foo" and "service".

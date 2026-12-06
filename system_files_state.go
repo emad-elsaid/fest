@@ -92,7 +92,7 @@ func saveState(state *systemFilesState) error {
 		}
 	}()
 
-	defer tmp.Close()
+	defer func() { _ = tmp.Close() }()
 
 	if _, err := tmp.Write(data); err != nil {
 		return err
@@ -159,11 +159,11 @@ func backup(targetPath string, content []byte, mode os.FileMode) (string, error)
 	}()
 
 	if _, err := file.Write(content); err != nil {
-		file.Close()
+		_ = file.Close()
 		return "", err
 	}
 	if err := file.Chmod(backupMode); err != nil {
-		file.Close()
+		_ = file.Close()
 		return "", err
 	}
 	if err := file.Close(); err != nil {

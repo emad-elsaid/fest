@@ -3,7 +3,6 @@ package fest
 import (
 	"testing"
 
-	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 )
 
@@ -93,13 +92,13 @@ func TestServicesByTriggers(t *testing.T) {
 			got := servicesByTriggers(tc.sockets, tc.triggers)
 			require.ElementsMatch(t, tc.want, got,
 				"socket services should resolve to %v, got %v", tc.want, got)
-			require.Equal(t, len(lo.Uniq(tc.want)), len(got),
+			require.Equal(t, len(uniq(tc.want)), len(got),
 				"result should not contain duplicates")
 		})
 	}
 }
 
-// unwantedManager is a minimal packageManager used to exercise
+// unwantedManager is a minimal Manager used to exercise
 // unwanted without touching a real systemd instance.
 type unwantedManager struct{}
 

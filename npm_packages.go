@@ -7,12 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/emad-elsaid/types"
 )
-
-const ResourceNpmPackages ResourceName = "NPM packages"
 
 var (
 	wantedNpmPackages []string
@@ -44,7 +43,7 @@ func NpmPackage(pkgs ...string) {
 
 type npmPackages struct{}
 
-func (n npmPackages) Wanted() []string           { return wantedNpmPackages }
+func (n npmPackages) Wanted() []string           { return slices.Clone(wantedNpmPackages) }
 func (n npmPackages) ResourceName() ResourceName { return ResourceNpmPackages }
 
 func (n npmPackages) Match(want, have string) bool {
@@ -65,8 +64,7 @@ type npmListOutput struct {
 
 func (n npmPackages) ListInstalled() ([]string, error) {
 	return npmListCache.getOrSet(func() ([]string, error) {
-		if !commandExists("npm") {
-			slog.Debug("npm is not installed or not available")
+		if missingCmd("npm") {
 			return []string{}, nil
 		}
 
@@ -287,15 +285,10 @@ func pkgName(dir, fallbackName string) (string, bool) {
 	return name + "@" + meta.Version, true
 }
 
-func (n npmPackages) ListExplicit() ([]string, error) {
-	return n.ListInstalled()
-}
-
 func (n npmPackages) Install(pkgs []string) error {
 	defer npmListCache.invalidate()
 
-	if !commandExists("npm") {
-		slog.Warn("npm is not installed, skipping npm package installation")
+	if skipMissingCmd("npm") {
 		return nil
 	}
 
@@ -321,7 +314,7 @@ func (n npmPackages) Install(pkgs []string) error {
 func (n npmPackages) Uninstall(pkgs []string) error {
 	defer npmListCache.invalidate()
 
-	if !commandExists("npm") {
+	if skipMissingCmd("npm") {
 		return nil
 	}
 
@@ -341,25 +334,14 @@ func (n npmPackages) Uninstall(pkgs []string) error {
 	return nil
 }
 
-func (n npmPackages) MarkExplicit([]string) error                   { return nil }
-func (n npmPackages) GetDependencies() (map[string][]string, error) { return nil, nil }
-
 func (n npmPackages) Update() error {
 	defer npmListCache.invalidate()
 
-	if !commandExists("npm") {
-		slog.Warn("npm is not installed, skipping npm package update")
+	if skipMissingCmd("npm") {
 		return nil
 	}
 
-	var toUpdate []string
-	for _, pkg := range n.Wanted() {
-		if _, ver := splitNpmVer(pkg); isVersionLocked(ver) {
-			slog.Debug("skipping version-locked npm package", "package", pkg)
-			continue
-		}
-		toUpdate = append(toUpdate, pkg)
-	}
+	toUpdate := unlockedItems(n.Wanted(), splitNpmVer)
 	if len(toUpdate) == 0 {
 		slog.Info("No npm packages to update")
 		return nil

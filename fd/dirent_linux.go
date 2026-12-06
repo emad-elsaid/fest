@@ -26,7 +26,7 @@ func readEntries(dir string, fn func(name string, kind entryKind)) error {
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
+	defer func() { _ = unix.Close(fd) }()
 
 	bufp := direntBufPool.Get().(*[]byte)
 	buf := *bufp

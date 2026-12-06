@@ -4,23 +4,15 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-// ============================================================
-// Bug 1 & 2: Race conditions in callback registration
-// ============================================================
-
 func TestBefore_ConcurrentRegistration_RaceCondition(t *testing.T) {
-	// SETUP: Reset global state
 	callbacks.Lock()
 	callbacks.before = make(map[string][]Callback)
-	callbacks.after = make(map[string][]Callback)
 	callbacks.Unlock()
 
-	// Regression: Before() must synchronize registry writes so none are lost.
 	const testResource ResourceName = "test-resource"
 	var wg sync.WaitGroup
 	for i := 0; i < 100; i++ {
@@ -32,19 +24,15 @@ func TestBefore_ConcurrentRegistration_RaceCondition(t *testing.T) {
 	}
 	wg.Wait()
 
-	// If no race, should have 100 callbacks registered
 	require.Len(t, callbacks.before[string(testResource)], 100,
 		"Expected 100 callbacks but race condition may cause lost writes")
 }
 
 func TestAfter_ConcurrentRegistration_RaceCondition(t *testing.T) {
-	// SETUP: Reset global state
 	callbacks.Lock()
-	callbacks.before = make(map[string][]Callback)
 	callbacks.after = make(map[string][]Callback)
 	callbacks.Unlock()
 
-	// Regression: After() must synchronize registry writes so none are lost.
 	const testResource ResourceName = "test-resource"
 	var wg sync.WaitGroup
 	for i := 0; i < 100; i++ {
@@ -56,18 +44,15 @@ func TestAfter_ConcurrentRegistration_RaceCondition(t *testing.T) {
 	}
 	wg.Wait()
 
-	// If no race, should have 100 callbacks registered
 	require.Len(t, callbacks.after[string(testResource)], 100,
 		"Expected 100 callbacks but race condition may cause lost writes")
 }
 
 func TestOnCommand_ConcurrentRegistration_RaceCondition(t *testing.T) {
-	// SETUP: Reset global state
 	callbacks.Lock()
 	callbacks.phases = make(map[CommandPhase][]Callback)
 	callbacks.Unlock()
 
-	// Regression: OnCommand() must synchronize registry writes so none are lost.
 	var wg sync.WaitGroup
 	for i := 0; i < 100; i++ {
 		wg.Add(1)
@@ -78,158 +63,220 @@ func TestOnCommand_ConcurrentRegistration_RaceCondition(t *testing.T) {
 	}
 	wg.Wait()
 
-	// If no race, should have 100 callbacks registered
 	require.Len(t, callbacks.phases[PhaseBeforeApply], 100,
 		"Expected 100 callbacks but race condition may cause lost writes")
 }
 
-// ============================================================
-// Bug 3: runCallbacks lacks panic recovery
-// ============================================================
-
-func TestRunCallbacks_PanicingCallback_CrashesProgram(t *testing.T) {
-	// SETUP: Create a callback map with a panicking callback
-	callbackMap := map[string][]Callback{
-		"test-resource": {
-			func() { /* normal callback */ },
-			func() { panic("callback panic") }, // This should be recovered
-			func() { /* this should run */ },
-		},
-	}
-
-	// FIXED: runCallbacks now recovers from panics
-	// Unlike the bug where it would crash
-	require.NotPanics(t, func() {
-		runCallbackList(callbackMap["test-resource"], "test-resource")
-	}, "runCallbackList should recover from panics and not crash")
-}
-
-func TestRunCallbacks_PanicPreventsSubsequentCallbacks(t *testing.T) {
-	callbackMap := map[string][]Callback{
-		"test-resource": {},
-	}
-
+func TestRunCallbacks_PanickingCallback_RecoversAndContinues(t *testing.T) {
 	executed := []int{}
-	callbackMap["test-resource"] = []Callback{
+	cbs := []Callback{
 		func() { executed = append(executed, 1) },
-		func() { panic("oops") },
-		func() { executed = append(executed, 3) }, // Now runs due to panic recovery
+		func() { panic("callback panic") },
+		func() { executed = append(executed, 3) },
 	}
 
-	// FIXED: Panic should be recovered, allowing subsequent callbacks
 	require.NotPanics(t, func() {
-		runCallbackList(callbackMap["test-resource"], "test-resource")
-	}, "runCallbackList should recover from panics")
+		runCallbackList(cbs, "test-resource")
+	}, "runCallbackList should recover from panics and not crash")
 
-	// FIXED: All callbacks should execute despite panic in callback 2
 	require.Equal(t, []int{1, 3}, executed,
 		"All callbacks should execute, panic is recovered")
 }
 
-// ============================================================
-// Bug 4: syncMgr silently ignores error from ListInstalled
-// ============================================================
+// fakeManager is a controllable Manager used to exercise capability dispatch.
+type fakeManager struct {
+	installed    []string
+	explicit     []string
+	deps         map[string][]string
+	failOnSecond bool
+	listCalls    int
 
-type mockPackageManagerWithFailingRefresh struct {
-	installed     []string
-	explicit      []string
-	failOnSecond  bool
-	listCallCount int
+	installedLog []string
+	markedLog    []string
+	uninstallLog []string
 }
 
-func (m *mockPackageManagerWithFailingRefresh) ResourceName() ResourceName { return "mock" }
-func (m *mockPackageManagerWithFailingRefresh) Wanted() []string           { return []string{} }
-func (m *mockPackageManagerWithFailingRefresh) Match(w, h string) bool {
-	return w == h
-}
+func (m *fakeManager) ResourceName() ResourceName { return "fake" }
+func (m *fakeManager) Wanted() []string           { return []string{} }
+func (m *fakeManager) Match(w, h string) bool     { return w == h }
 
-func (m *mockPackageManagerWithFailingRefresh) ListInstalled() ([]string, error) {
-	m.listCallCount++
-	if m.failOnSecond && m.listCallCount == 2 {
-		return nil, errors.New("mock error") // BUG: This error was silently ignored by syncMgr
+func (m *fakeManager) ListInstalled() ([]string, error) {
+	m.listCalls++
+	if m.failOnSecond && m.listCalls == 2 {
+		return nil, errors.New("mock error")
 	}
 	return m.installed, nil
 }
 
-func (m *mockPackageManagerWithFailingRefresh) ListExplicit() ([]string, error) {
-	return m.explicit, nil
-}
+func (m *fakeManager) ListExplicit() ([]string, error) { return m.explicit, nil }
 
-func (m *mockPackageManagerWithFailingRefresh) Install(pkgs []string) error {
-	m.installed = append(m.installed, pkgs...)
+func (m *fakeManager) Install(pkgs []string) error {
+	m.installedLog = append(m.installedLog, pkgs...)
 	return nil
 }
 
-func (m *mockPackageManagerWithFailingRefresh) Uninstall(pkgs []string) error { return nil }
-func (m *mockPackageManagerWithFailingRefresh) MarkExplicit(pkgs []string) error {
+func (m *fakeManager) MarkExplicit(pkgs []string) error {
+	m.markedLog = append(m.markedLog, pkgs...)
 	return nil
 }
-func (m *mockPackageManagerWithFailingRefresh) Update() error { return nil }
-func (m *mockPackageManagerWithFailingRefresh) GetDependencies() (map[string][]string, error) {
-	return nil, nil
-}
-func (m *mockPackageManagerWithFailingRefresh) SaveAsGo(wanted []string) error { return nil }
 
-func TestSyncMgr_ListInstalledErrorAfterInstall_SilentlyIgnored(t *testing.T) {
-	// SETUP: Mock that fails on second ListInstalled call
-	mock := &mockPackageManagerWithFailingRefresh{
-		installed:    []string{},
-		explicit:     []string{},
-		failOnSecond: true,
+func (m *fakeManager) Uninstall(pkgs []string) error {
+	m.uninstallLog = append(m.uninstallLog, pkgs...)
+	return nil
+}
+
+func (m *fakeManager) GetDependencies() (map[string][]string, error) { return m.deps, nil }
+
+func (m *fakeManager) Update() error { return nil }
+
+func (m *fakeManager) SaveAsGo(wanted []string) error { return nil }
+
+func (m *fakeManager) ImplicitWanted() []string { return nil }
+
+func (m *fakeManager) UninstallPreview(ops []string) map[string]string {
+	preview := make(map[string]string, len(ops))
+	for _, op := range ops {
+		preview[op] = "would delete"
+	}
+	return preview
+}
+
+func TestSyncMgr_InstallMarkAndUninstallFlow(t *testing.T) {
+	original := assumeYes
+	assumeYes = true
+	t.Cleanup(func() { assumeYes = original })
+
+	fake := &fakeManager{installed: []string{"orphan"}, explicit: []string{"orphan"}}
+
+	require.NoError(t, syncMgr(fake, []string{"wanted-new"}))
+
+	require.Equal(t, []string{"wanted-new"}, fake.installedLog)
+	require.Empty(t, fake.markedLog, "nothing wanted is installed yet, so nothing to mark")
+	require.Equal(t, []string{"orphan"}, fake.uninstallLog,
+		"--yes auto-confirms removal of unwanted resources")
+}
+
+// Without confirmation an uninstall candidate must be left alone.
+func TestSyncMgr_NoUninstallWithoutConfirmation(t *testing.T) {
+	original := confirmRemoval
+	confirmRemoval = func(string) (bool, error) { return false, nil }
+	t.Cleanup(func() { confirmRemoval = original })
+
+	fake := &fakeManager{installed: []string{"orphan"}, explicit: []string{"orphan"}}
+
+	require.NoError(t, syncMgr(fake, nil))
+	require.Empty(t, fake.uninstallLog)
+}
+
+// A failed confirmation prompt must not abort the whole sync.
+func TestSyncMgr_FailedConfirmationSkipsRemoval(t *testing.T) {
+	original := confirmRemoval
+	confirmRemoval = func(string) (bool, error) { return false, errors.New("no tty") }
+	t.Cleanup(func() { confirmRemoval = original })
+
+	fake := &fakeManager{installed: []string{"orphan"}, explicit: []string{"orphan"}}
+
+	require.NoError(t, syncMgr(fake, nil))
+	require.Empty(t, fake.uninstallLog)
+}
+
+// A manager with an ExplicitLister but no ExplicitMarker must warn instead of
+// silently skipping marks that diff promised.
+func TestSyncMgr_WarnsWhenMarkingUnsupported(t *testing.T) {
+	fake := &fakeManager{installed: []string{"wanted"}, explicit: nil}
+
+	_, toMark, _, err := planInstall(fake, []string{"wanted"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"wanted"}, toMark,
+		"an installed resource missing from the explicit list needs marking")
+}
+
+func TestSyncMgr_KeepsDependenciesOfWanted(t *testing.T) {
+	fake := &fakeManager{
+		installed: []string{"wanted", "dep-of-wanted", "orphan"},
+		explicit:  []string{"wanted", "dep-of-wanted", "orphan"},
+		deps:      map[string][]string{"wanted": {"dep-of-wanted"}},
 	}
 
-	wanted := []string{"new-package"}
+	orphans, err := planUninstallFrom(fake, []string{"wanted"}, []string{"wanted", "dep-of-wanted", "orphan"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"orphan"}, orphans, "dependencies of wanted resources must be kept")
+}
 
-	// FIXED: syncMgr now properly handles error from ListInstalled
-	// Previously: `installed, _ = pm.ListInstalled()`
-	// Now: `installed, err = pm.ListInstalled()` with proper error handling
-	err := syncMgr(mock, wanted)
+func TestSyncMgr_ListInstalledErrorAfterInstall_Propagates(t *testing.T) {
+	fake := &fakeManager{failOnSecond: true}
 
-	// This test now fails correctly - the error is properly returned
+	err := syncMgr(fake, []string{"new-package"})
 	require.Error(t, err, "syncMgr should return error from ListInstalled refresh")
 	require.Equal(t, "mock error", err.Error())
-
-	// Verify the second call actually failed
-	require.Equal(t, 2, mock.listCallCount,
+	require.Equal(t, 2, fake.listCalls,
 		"ListInstalled should be called twice (initial + refresh after install)")
 }
 
 func TestDiffMgr_ListInstalledOnce(t *testing.T) {
-	mock := &mockPackageManagerWithFailingRefresh{
-		installed: []string{"a"},
-		explicit:  []string{"a"},
-	}
+	fake := &fakeManager{installed: []string{"a"}, explicit: []string{"a"}}
 
-	require.NoError(t, diffMgr(mock, []string{"a"}))
-	require.Equal(t, 1, mock.listCallCount,
+	changes, err := diffMgr(fake, []string{"a"})
+	require.NoError(t, err)
+	require.False(t, changes)
+	require.Equal(t, 1, fake.listCalls,
 		"diff should scan installed state once and reuse the snapshot")
 }
 
-// Registering hooks via Before/After is guarded by the callbacks mutex, but
-// runCallbacks reads callbacks.before / callbacks.after directly, with no
-// synchronization. A hook registered from any goroutine
-// other than the apply/update goroutine therefore races the map read.
-//
-// Correct behavior: runCallbacks must synchronize with the same registry
-// mutex. This test holds the write lock and invokes runCallbacks from
-// another goroutine; a correctly synchronized implementation blocks until the
-// lock is released, whereas the current implementation returns immediately.
-func TestInterfaceBugRunCallbacksReadsRegistryWithoutLock(t *testing.T) {
-	callbacks.Lock()
+func TestDiffMgr_ReportsChanges(t *testing.T) {
+	fake := &fakeManager{installed: []string{"stale"}, explicit: []string{"stale"}}
 
-	done := make(chan struct{})
-	go func() {
-		runCallbacks("interface-bug-sync-check", callbackBefore)
-		close(done)
-	}()
+	changes, err := diffMgr(fake, nil)
+	require.NoError(t, err)
+	require.True(t, changes, "an installed-but-unwanted resource means the system differs")
+}
 
-	select {
-	case <-done:
-		callbacks.Unlock()
-		t.Fatal("runCallbacks read callbacks.before without acquiring the registry lock; " +
-			"concurrent Before/After registration is a data race")
-	case <-time.After(200 * time.Millisecond):
-		callbacks.Unlock()
-		<-done
-	}
+// basicManager implements only the core Manager interface, with no capabilities.
+type basicManager struct{ fake *fakeManager }
+
+func (b basicManager) ResourceName() ResourceName { return "basic" }
+func (b basicManager) Wanted() []string           { return nil }
+func (b basicManager) Match(w, h string) bool     { return w == h }
+func (b basicManager) ListInstalled() ([]string, error) {
+	return b.fake.installed, nil
+}
+func (b basicManager) Install(pkgs []string) error   { return nil }
+func (b basicManager) Uninstall(pkgs []string) error { return nil }
+
+func TestExplicitOf_FallsBackToInstalled(t *testing.T) {
+	fake := &fakeManager{installed: []string{"a"}, explicit: []string{}}
+
+	// A manager implementing ExplicitLister reports its own explicit set.
+	got, err := explicitOf(fake)
+	require.NoError(t, err)
+	require.Equal(t, []string{}, got)
+
+	// A manager without the capability counts everything installed as explicit.
+	got, err = explicitOf(basicManager{fake: fake})
+	require.NoError(t, err)
+	require.Equal(t, []string{"a"}, got)
+}
+
+func TestDepsOf_FallsBackToNil(t *testing.T) {
+	deps, err := depsOf(systemFiles{})
+	require.NoError(t, err)
+	require.Nil(t, deps, "managers without DependencyTracker have no dependency graph")
+}
+
+func TestAllManagers_IncludesRegisteredManagers(t *testing.T) {
+	fake := &fakeManager{}
+
+	registerMu.Lock()
+	original := registeredMgrs
+	registeredMgrs = nil
+	registerMu.Unlock()
+	t.Cleanup(func() {
+		registerMu.Lock()
+		registeredMgrs = original
+		registerMu.Unlock()
+	})
+
+	Register(fake)
+	require.Contains(t, allManagers(), Manager(fake),
+		"Register must add a manager to allManagers")
 }

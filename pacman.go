@@ -1,19 +1,16 @@
 package fest
 
-import "github.com/emad-elsaid/types"
-
 import (
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/emad-elsaid/fest/alpm"
 	"github.com/emad-elsaid/fest/yay"
+	"github.com/emad-elsaid/types"
 )
-
-// ResourcePackages is the resource name for pacman packages.
-const ResourcePackages ResourceName = "Packages"
 
 var packages []string
 
@@ -56,7 +53,7 @@ var pacmanDBPath = alpm.ConfiguredDBPath
 // neverIgnore lists every installed package, including configured IgnorePkg ones.
 func neverIgnore(string, []string) bool { return false }
 
-func (p pacman) Wanted() []string { return packages }
+func (p pacman) Wanted() []string { return slices.Clone(packages) }
 
 func (p pacman) ResourceName() ResourceName   { return ResourcePackages }
 func (p pacman) Match(want, have string) bool { return want == have }
@@ -220,10 +217,11 @@ func (p *pacman) SaveAsGo(wanted []string) error {
 
 	diff := subtract(p, installed, wanted)
 	if len(diff) == 0 {
-		logSuccess(string(ResourcePackages))
-		return nil
+		return writeSaved(ResourcePackages, "packages.go", "Package", nil)
 	}
 
+	// Explicitly installed packages that are dependencies of wanted ones are
+	// already covered by the wanted list; saving them would duplicate state.
 	deps, err := p.GetDependencies()
 	if err != nil {
 		return err
@@ -237,14 +235,5 @@ func (p *pacman) SaveAsGo(wanted []string) error {
 		}
 	}
 
-	if len(toSave) == 0 {
-		logSuccess(string(ResourcePackages))
-		return nil
-	}
-
-	if err := writeGoFile("packages.go", "Package", toSave); err != nil {
-		return err
-	}
-	logSuccess(string(ResourcePackages), "file", "packages.go", "count", len(toSave))
-	return nil
+	return writeSaved(ResourcePackages, "packages.go", "Package", toSave)
 }
