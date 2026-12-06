@@ -119,7 +119,6 @@ const pageTemplate = `<!DOCTYPE html>
 </div>
 
 <footer>
-  <p>This reference is generated directly from the fest source, so it always matches the code you run.</p>
   <div class="links">
     <a href="/">Home</a>
     <a href="https://github.com/emad-elsaid/fest">GitHub</a>
