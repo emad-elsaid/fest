@@ -76,10 +76,11 @@ go mod verify        # Verify dependencies
 ├── alpm/                 # Pure Go pacman data: DBs, pacman.conf, deps, vercmp
 ├── fd/                   # Pure Go symlink walker (replaces fd)
 ├── diffutils/            # Pure Go unified diff writer (replaces diff)
+├── cmd/gendocs/          # Generates docs/api.html from the exported API
 ├── yay/                  # Vendored copy of yay (AUR helper), GPL v3
 │   └── pkg/              # yay internal subpackages (db, dep, settings, sync, ...)
 │       └── db/ialpm/     # yay's db.Executor adapter over the alpm package
-├── docs/                 # GitHub Pages site (index.html, CNAME)
+├── docs/                 # GitHub Pages site (index.html, generated api.html, CNAME)
 ├── example/              # Example user configuration (uses a replace directive)
 ├── go.mod                # Module definition (go 1.26) - github.com/emad-elsaid/fest
 └── *_test.go             # Table-driven tests alongside source files
@@ -227,3 +228,6 @@ For versioned resources (npm, go packages, ruby gems):
   type, flag, command, exit codes, behavior), update `README.md` and, when it
   is user-facing, `docs/index.html` in the same commit. Also update
   `CHANGELOG.md` under Unreleased. Never let the docs drift from the code.
+- `docs/api.html` is generated: run `go run ./cmd/gendocs` (or `go generate ./...`)
+  after any change to the exported API. CI fails if it is stale. New exported
+  functions must be added to the group table in `cmd/gendocs/main.go`.

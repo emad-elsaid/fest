@@ -16,6 +16,8 @@ Notable changes per release, newest first.
 - `fest.IgnorePackage` version pinning via a consolidated IgnorePkg line in `/etc/pacman.conf`
 - `save` now captures system config (timezone, NTP, locale, keyboard) and the hostname
 - `version` command and `fest.Version()`
+- Generated API reference page on the website (`docs/api.html` via
+  `cmd/gendocs`, kept in sync by a CI check)
 - CI: gofmt check, golangci-lint, race detector, coverage
 
 ## v0.11.0

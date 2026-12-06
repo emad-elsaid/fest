@@ -13,6 +13,8 @@ A declarative system configuration management framework for Arch Linux written i
 
 `fest` allows you to declare your entire system state (packages, services, files, configurations) as Go code, and synchronizes your Arch Linux system to match that declared state. Think of it as a type-safe, compiled alternative to configuration management tools like Ansible or NixOS, specifically tailored for Arch Linux.
 
+The full API reference is [generated from the source](https://fest.emadelsaid.com/api.html).
+
 ## Features
 
 - **Declarative Configuration**: Define what you want, not how to get it

@@ -1,5 +1,7 @@
 package fest
 
+//go:generate go run ./cmd/gendocs
+
 import (
 	"fmt"
 	"log/slog"

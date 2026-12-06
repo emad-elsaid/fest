@@ -45,5 +45,17 @@ jobs:
           go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
           "$(go env GOPATH)/bin/golangci-lint" run
 
+      # The API page is generated from the source; refuse a PR that forgot to
+      # regenerate or commit it. Untracked files are invisible to git diff, so
+      # the check is porcelain-based and covers modified, missing and deleted.
+      - name: API page is generated
+        run: |
+          go run ./cmd/gendocs
+          test -z "$(git status --porcelain --untracked-files=all -- docs/api.html)" || {
+            echo "::error::docs/api.html is stale or uncommitted; run go run ./cmd/gendocs and commit it"
+            git diff -- docs/api.html
+            exit 1
+          }
+
       - name: Test
         run: go test -race -cover ./...

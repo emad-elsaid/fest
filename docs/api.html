@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fest — API Reference</title>
+<meta name="description" content="Every declaration fest understands, generated from the Go source.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#08090c; --panel:#0d1017; --panel-2:#11151f; --line:#1e2531;
+    --ink:#c8d3e0; --muted:#6d7b8d; --blue:#1793d1; --cyan:#38e8d0;
+    --green:#4ade80; --mono:'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{font-family:var(--mono);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.7;-webkit-font-smoothing:antialiased}
+  a{color:var(--cyan);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code{font-family:var(--mono);color:var(--green);font-size:.86rem}
+  .bar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:1.25rem;padding:.75rem 1.5rem;background:rgba(8,9,12,.85);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);font-size:.85rem}
+  .bar .prompt{color:var(--green)}
+  .bar .prompt b{color:var(--cyan);font-weight:500}
+  .bar nav{margin-left:auto;display:flex;gap:1.25rem;align-items:center}
+  .bar nav a{color:var(--muted)}
+  .bar nav a:hover{color:var(--cyan);text-decoration:none}
+  .bar .gh{border:1px solid var(--line);border-radius:4px;padding:.3rem .7rem;color:var(--ink)!important}
+  .bar .gh:hover{border-color:var(--blue);color:var(--cyan)!important}
+  .wrap{max-width:900px;margin:0 auto;padding:0 1.5rem}
+  section{padding:2.5rem 0}
+  .h2{font-size:.82rem;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);margin-bottom:1.5rem;display:flex;align-items:center;gap:.75rem}
+  .h2::before{content:'##';color:var(--green)}
+  .h2::after{content:'';flex:1;height:1px;background:var(--line)}
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+  table{width:100%;border-collapse:collapse;font-size:.85rem;min-width:560px}
+  th,td{padding:.6rem 1rem;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  th{background:var(--panel-2);color:var(--muted);font-weight:500;font-size:.75rem;text-transform:uppercase;letter-spacing:.1em}
+  tbody tr:hover{background:rgba(23,147,209,.06)}
+  tbody tr:last-child td{border-bottom:0}
+  td.sig{white-space:nowrap;color:#fff}
+  td.doc{color:var(--muted);white-space:pre-wrap;tab-size:4}
+  .note{margin-top:1.5rem;border:1px solid var(--line);border-left:3px solid var(--blue);border-radius:0 6px 6px 0;background:var(--panel);padding:1.2rem 1.4rem;font-size:.9rem}
+  .note code{color:var(--cyan)}
+  .methods{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.3rem}
+  .methods code{background:var(--panel-2);border:1px solid var(--line);border-radius:3px;padding:.05rem .4rem;color:var(--cyan);font-size:.8rem}
+  .iface{margin-top:.4rem}
+  .iface code{background:var(--panel-2);border:1px solid var(--line);border-radius:3px;padding:.05rem .4rem;color:var(--cyan);font-size:.8rem;white-space:normal}
+  footer{border-top:1px solid var(--line);padding:3rem 1.5rem;margin-top:2rem;text-align:center;color:var(--muted);font-size:.82rem}
+  footer .links{margin-top:.9rem;display:flex;gap:1.25rem;justify-content:center;flex-wrap:wrap}
+  footer .links a{color:var(--muted)}
+  footer .links a:hover{color:var(--cyan)}
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <span class="prompt">fest@arch<b>:~$</b></span>
+  <nav>
+    <a href="/">home</a>
+    <a class="gh" href="https://github.com/emad-elsaid/fest">★ GitHub</a>
+  </nav>
+</div>
+
+<div class="wrap">
+  <section>
+    <div class="h2">commands</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td class="sig"><code>diff</code></td><td class="doc">Preview what would change. Exits 1 when the system differs from the declared state.</td></tr>
+          <tr><td class="sig"><code>apply</code></td><td class="doc">Sync the system to the declarations. Exits 1 when any manager fails.</td></tr>
+          <tr><td class="sig"><code>save</code></td><td class="doc">Capture current state as Go code: packages, flatpak/npm/Go/gems, services, timers, groups, sysctl, ignored packages, system config and hostname.</td></tr>
+          <tr><td class="sig"><code>update</code></td><td class="doc">Upgrade unlocked resources, honoring IgnorePackage pins. Exits 1 on failures.</td></tr>
+          <tr><td class="sig"><code>version</code></td><td class="doc">Print the fest release this program was built against.</td></tr>
+          <tr><td class="sig"><code>help</code></td><td class="doc">Show usage; --help and -h do the same.</td></tr>
+          <tr><td class="sig"><code>-yes, -y, --yes</code></td><td class="doc">Flag, valid anywhere on the command line: auto-confirm every prompt for CI and scripts.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="note">Declare resources in <code>init()</code> functions, then call <code>fest.Main()</code> from <code>main()</code>.</div>
+  </section>
+
+
+  <section>
+    <div class="h2">Packages</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Declaration</th><th>What it declares</th></tr></thead>
+        <tbody>
+          <tr><td class="sig"><code>fest.Package(pkgs ...string)</code></td><td class="doc">Package declares one or more pacman packages to be installed.
+Packages can be from official repositories or AUR.
+
+Example:
+
+	fest.Package(&#34;vim&#34;, &#34;git&#34;, &#34;docker&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.PackageGroup(groupNames ...string)</code></td><td class="doc">PackageGroup expands pacman package groups into individual packages.
+This queries pacman for all packages in the given groups and adds them.
+
+Example:
+
+	fest.PackageGroup(&#34;base-devel&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.IgnorePackage(pkgs ...string)</code></td><td class="doc">IgnorePackage declares pacman packages to skip during upgrades, keeping them
+at their current version. Entries are consolidated into one IgnorePkg line
+in /etc/pacman.conf, with a .fest.bak backup written alongside.
+
+Example:
+
+	fest.IgnorePackage(&#34;linux&#34;, &#34;docker&#34;)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="h2">Development tools</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Declaration</th><th>What it declares</th></tr></thead>
+        <tbody>
+          <tr><td class="sig"><code>fest.Flatpak(apps ...string)</code></td><td class="doc">Flatpak declares desired flatpak applications (by application ID).
+Applications are installed from Flathub by default.
+
+Example:
+
+	fest.Flatpak(
+	    &#34;com.slack.Slack&#34;,
+	    &#34;com.github.tchx84.Flatseal&#34;,
+	    &#34;org.mozilla.firefox&#34;,
+	)</td></tr>
+          <tr><td class="sig"><code>fest.NpmPackage(pkgs ...string)</code></td><td class="doc">NpmPackage declares global npm packages to install.
+Supports version pinning using @version syntax.
+Handles scoped packages correctly (e.g., @vue/cli).
+
+Example:
+
+	fest.NpmPackage(
+	    &#34;typescript&#34;,
+	    &#34;@vue/cli&#34;,
+	    &#34;eslint@8.50.0&#34;,  // Pin to specific version
+	)</td></tr>
+          <tr><td class="sig"><code>fest.GoPackage(pkgs ...string)</code></td><td class="doc">GoPackage declares Go packages to install using `go install`.
+Packages are installed to GOBIN or $GOPATH/bin.
+Supports version pinning using @version syntax.
+
+Example:
+
+	fest.GoPackage(
+	    &#34;github.com/golangci/golangci-lint/cmd/golangci-lint@latest&#34;,
+	    &#34;golang.org/x/tools/cmd/goimports@v0.15.0&#34;,
+	)</td></tr>
+          <tr><td class="sig"><code>fest.RubyGem(gems ...string)</code></td><td class="doc">RubyGem declares Ruby gems to install for the current user.
+Supports version pinning and version constraints:
+  - gem@1.0.0: Exact version
+  - gem@~&gt;1.0: Pessimistic version constraint (&gt;= 1.0, &lt; 2.0)
+  - gem@&gt;=1.0.0: Minimum version
+
+Example:
+
+	fest.RubyGem(
+	    &#34;bundler&#34;,
+	    &#34;rails@7.0.0&#34;,
+	    &#34;puma@~&gt;5.0&#34;,
+	)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="h2">System configuration</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Declaration</th><th>What it declares</th></tr></thead>
+        <tbody>
+          <tr><td class="sig"><code>fest.Timedate(timezone string, ntp bool)</code></td><td class="doc">Timedate sets timezone and NTP configuration.
+This configures the system timezone and enables/disables NTP time synchronization.
+
+Example:
+
+	fest.Timedate(&#34;America/New_York&#34;, true)  // Set timezone and enable NTP</td></tr>
+          <tr><td class="sig"><code>fest.Locale(locale string)</code></td><td class="doc">Locale sets the system locale.
+The locale string should match an entry in /etc/locale.gen.
+
+Example:
+
+	fest.Locale(&#34;en_US.UTF-8 UTF-8&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.Keyboard(keymap, layout, model, variant, options string)</code></td><td class="doc">Keyboard sets keyboard configuration for both console and X11.
+Parameters:
+  - keymap: Console keymap (e.g., &#34;us&#34;)
+  - layout: X11 keyboard layout (e.g., &#34;us,ara&#34; for multiple layouts)
+  - model: Keyboard model (e.g., &#34;pc105&#34;)
+  - variant: Layout variant (e.g., &#34;dvorak&#34;)
+  - options: Keyboard options (e.g., &#34;ctrl:nocaps,grp:alt_shift_toggle&#34;)
+
+Example:
+
+	fest.Keyboard(&#34;us&#34;, &#34;us&#34;, &#34;pc105&#34;, &#34;&#34;, &#34;ctrl:nocaps&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.Hostname(name string)</code></td><td class="doc">Hostname declares the persistent system hostname.
+
+Example:
+
+	fest.Hostname(&#34;mybox&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.Sysctl(pairs ...string)</code></td><td class="doc">Sysctl declares kernel parameters as key=value pairs.
+Pairs are persisted in /etc/sysctl.d/99-fest.conf and applied live.
+
+Example:
+
+	fest.Sysctl(
+	    &#34;kernel.dmesg_restrict=1&#34;,
+	    &#34;fs.inotify.max_user_watches=1048576&#34;,
+	)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="h2">Services</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Declaration</th><th>What it declares</th></tr></thead>
+        <tbody>
+          <tr><td class="sig"><code>fest.SystemService(svcs ...string)</code></td><td class="doc">SystemService declares system-level systemd services to enable.
+Services are enabled and started on apply.
+
+Example:
+
+	fest.SystemService(&#34;docker&#34;, &#34;sshd&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.SystemTimer(tmrs ...string)</code></td><td class="doc">SystemTimer declares system-level systemd timers to enable.
+
+Example:
+
+	fest.SystemTimer(&#34;fstrim&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.SystemSocket(socks ...string)</code></td><td class="doc">SystemSocket declares system-level systemd sockets to enable.
+
+Example:
+
+	fest.SystemSocket(&#34;docker&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.Service(svcs ...string)</code></td><td class="doc">Service declares user-level systemd services to enable.
+Services run as the current user.
+
+Example:
+
+	fest.Service(&#34;syncthing&#34;, &#34;ssh-agent&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.Timer(tmrs ...string)</code></td><td class="doc">Timer declares user-level systemd timers to enable.
+
+Example:
+
+	fest.Timer(&#34;backup&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.Socket(socks ...string)</code></td><td class="doc">Socket declares user-level systemd sockets to enable.
+
+Example:
+
+	fest.Socket(&#34;pipewire&#34;)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="h2">Users and files</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Declaration</th><th>What it declares</th></tr></thead>
+        <tbody>
+          <tr><td class="sig"><code>fest.Group(grps ...string)</code></td><td class="doc">Group declares user groups that the current user should be a member of.
+The user is added to these groups using usermod -aG.
+
+Example:
+
+	fest.Group(&#34;docker&#34;, &#34;wheel&#34;, &#34;audio&#34;, &#34;video&#34;)</td></tr>
+          <tr><td class="sig"><code>fest.SystemFilesDir(dir string)</code></td><td class="doc">SystemFilesDir adds a directory to scan for system files to deploy.
+Files in this directory are copied to the system, mirroring the directory structure.
+For example, a file at &#34;system/etc/hosts&#34; will be copied to &#34;/etc/hosts&#34;.
+
+The framework tracks changes and can restore original files when uninstalling.
+
+Example:
+
+	fest.SystemFilesDir(&#34;system&#34;)  // Default
+	fest.SystemFilesDir(&#34;custom-system-files&#34;)  // Additional directory</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="h2">Lifecycle hooks</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Declaration</th><th>What it declares</th></tr></thead>
+        <tbody>
+          <tr><td class="sig"><code>fest.Before(resourceName ResourceName, callback Callback)</code></td><td class="doc">Before registers a callback to run before the given resource is synced.</td></tr>
+          <tr><td class="sig"><code>fest.After(resourceName ResourceName, callback Callback)</code></td><td class="doc">After registers a callback to run after the given resource is synced.</td></tr>
+          <tr><td class="sig"><code>fest.OnCommand(phase CommandPhase, callback Callback)</code></td><td class="doc">OnCommand registers a callback to run during the given command phase.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="h2">Entry point</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Declaration</th><th>What it declares</th></tr></thead>
+        <tbody>
+          <tr><td class="sig"><code>fest.Main()</code></td><td class="doc">Main is the entry point: parse flags, run the requested command, exit non-zero on failure.</td></tr>
+          <tr><td class="sig"><code>fest.Version() string</code></td><td class="doc">Version returns the fest version the running binary was built against, or &#34;(devel)&#34;.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="h2">Extending</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Declaration</th><th>What it declares</th></tr></thead>
+        <tbody>
+          <tr><td class="sig"><code>fest.Register(m Manager)</code></td><td class="doc">Register adds a custom resource manager, synced after the built-in ones.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+
+  <section>
+    <div class="h2">types &amp; constants</div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Type</th><th>Purpose</th></tr></thead>
+        <tbody>
+          <tr><td class="sig"><code>Callback</code></td><td class="doc">Callback is a function executed before or after a manager operation.</td></tr>
+          <tr><td class="sig"><code>CommandPhase</code></td><td class="doc">CommandPhase represents a phase in the command lifecycle.<div class="methods">Available command lifecycle phases. <code>PhaseBeforeDiff</code> <code>PhaseAfterDiff</code> <code>PhaseBeforeSave</code> <code>PhaseAfterSave</code> <code>PhaseBeforeApply</code> <code>PhaseAfterApply</code> <code>PhaseBeforeUpdate</code> <code>PhaseAfterUpdate</code></div></td></tr>
+          <tr><td class="sig"><code>DependencyTracker</code></td><td class="doc">DependencyTracker exposes a resource -&gt; dependencies graph.<div class="iface"><code>DependencyTracker interface { // GetDependencies returns a map of resource -&gt; dependencies. GetDependencies() (map[string][]string, error) }</code></div></td></tr>
+          <tr><td class="sig"><code>ExplicitLister</code></td><td class="doc">ExplicitLister is implemented by managers that tell explicitly requested resources apart from dependencies.<div class="iface"><code>ExplicitLister interface { // ListExplicit returns resources that were explicitly installed. ListExplicit() ([]string, error) }</code></div></td></tr>
+          <tr><td class="sig"><code>ExplicitMarker</code></td><td class="doc">ExplicitMarker marks resources as explicitly installed.<div class="iface"><code>ExplicitMarker interface { // MarkExplicit marks the given resources as explicitly installed. MarkExplicit(pkgs []string) error }</code></div></td></tr>
+          <tr><td class="sig"><code>GoSaver</code></td><td class="doc">GoSaver generates Go code declaring the given resources.<div class="iface"><code>GoSaver interface { // SaveAsGo persists installed resources so the save command can emit them. SaveAsGo(wanted []string) error }</code></div></td></tr>
+          <tr><td class="sig"><code>ImplicitWanter</code></td><td class="doc">ImplicitWanter is implemented by managers whose resources may appear implicitly because a declared resource triggers them (e.g. a service activated by a declared socket).<div class="iface"><code>ImplicitWanter interface { // ImplicitWanted returns resources implicitly present via other declared resources. ImplicitWanted() []string }</code></div></td></tr>
+          <tr><td class="sig"><code>Manager</code></td><td class="doc">Manager is the minimal interface every resource manager implements.
+Optional capabilities are separate interfaces, type-asserted as needed.<div class="iface"><code>Manager interface { // ResourceName returns a human-readable identifier for this resource type. ResourceName() ResourceName // Wanted returns the desired resources declared by the user. Wanted() []string // Match reports whether want and have refer to the same resource. Match(want, have string) bool // ListInstalled returns all currently installed resources of this type. ListInstalled() ([]string, error) // Install installs the given resources. Install(pkgs []string) error // Uninstall removes the given resources. Uninstall(pkgs []string) error }</code></div></td></tr>
+          <tr><td class="sig"><code>ResourceName</code></td><td class="doc">ResourceName represents a resource type identifier used by managers.<div class="methods">Resource names identify each manager&#39;s resource type in logs, callbacks and save files. <code>ResourcePackages</code> <code>ResourceNpmPackages</code> <code>ResourceGoPackages</code> <code>ResourceRubyGems</code> <code>ResourceFlatpak</code> <code>ResourceSystemServices</code> <code>ResourceSystemTimers</code> <code>ResourceSystemSockets</code> <code>ResourceUserServices</code> <code>ResourceUserTimers</code> <code>ResourceUserSockets</code> <code>ResourceUserGroups</code> <code>ResourceSystemFiles</code> <code>ResourceSystemConfig</code> <code>ResourceBrokenSymlinks</code> <code>ResourceSysctl</code> <code>ResourceHostname</code> <code>ResourcePacmanIgnore</code></div></td></tr>
+          <tr><td class="sig"><code>UninstallPreviewer</code></td><td class="doc">UninstallPreviewer describes what uninstalling each resource would do.<div class="iface"><code>UninstallPreviewer interface { // UninstallPreview maps each resource to a human-readable uninstall action. UninstallPreview(ops []string) map[string]string }</code></div></td></tr>
+          <tr><td class="sig"><code>Updater</code></td><td class="doc">Updater upgrades a manager&#39;s unlocked resources to their latest versions.<div class="iface"><code>Updater interface { // Update upgrades resources, skipping any that are version-locked. Update() error }</code></div></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+
+    <div class="note">Plug in your own manager with <code>fest.Register(myManager{})</code>; it runs after the built-ins. The full godoc lives at <a href="https://pkg.go.dev/github.com/emad-elsaid/fest">pkg.go.dev</a>.</div>
+  </section>
+</div>
+
+<footer>
+  <p>Generated from the source by <code>cmd/gendocs</code> — never edit this page by hand.<br>Regenerate with <code>go run ./cmd/gendocs</code>; CI fails if it drifts.</p>
+  <div class="links">
+    <a href="/">Home</a>
+    <a href="https://github.com/emad-elsaid/fest">GitHub</a>
+    <a href="https://pkg.go.dev/github.com/emad-elsaid/fest">pkg.go.dev</a>
+  </div>
+</footer>
+
+</body>
+</html>
