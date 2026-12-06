@@ -55,7 +55,7 @@ func TestScanSystemDirsLastDirWins(t *testing.T) {
 
 	systemFilesDirs = []string{dir1, dir2}
 
-	files, err := scanSystemDirs()
+	files, err := scanSystemFiles()
 	require.NoError(t, err)
 
 	targetPaths := make(map[string][]string)
@@ -171,7 +171,7 @@ func TestScanSystemDirs_EmptyDirHandling(t *testing.T) {
 
 	systemFilesDirs = []string{"", "", ""}
 
-	files, err := scanSystemDirs()
+	files, err := scanSystemFiles()
 	require.NoError(t, err)
 	require.Empty(t, files, "Empty directories should be skipped")
 }
@@ -183,7 +183,7 @@ func TestScanSystemDirs_NonexistentDir(t *testing.T) {
 
 	systemFilesDirs = []string{"/this/path/definitely/does/not/exist/12345"}
 
-	files, err := scanSystemDirs()
+	files, err := scanSystemFiles()
 
 	// Bug: The function returns early on first error, but should it?
 	// Should it collect files from other valid dirs and just warn about bad ones?

@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-
-	"github.com/samber/lo"
 )
 
 const ResourceUserGroups ResourceName = "User groups"
@@ -27,7 +25,7 @@ type userGroups struct{}
 
 func (u userGroups) Wanted() []string { return groups }
 
-func (u userGroups) ResourceName() string         { return string(ResourceUserGroups) }
+func (u userGroups) ResourceName() ResourceName   { return ResourceUserGroups }
 func (u userGroups) Match(want, have string) bool { return want == have }
 
 // primary returns the primary group of the given user.
@@ -159,20 +157,5 @@ func (u userGroups) Update() error                                 { return nil 
 func (u userGroups) GetDependencies() (map[string][]string, error) { return nil, nil }
 
 func (u userGroups) SaveAsGo(wanted []string) error {
-	installed, err := u.ListInstalled()
-	if err != nil {
-		return err
-	}
-
-	diff := lo.Without(installed, wanted...)
-	if len(diff) == 0 {
-		logSuccess(string(ResourceUserGroups))
-		return nil
-	}
-
-	if err := writeGoFile("groups.go", "Group", diff); err != nil {
-		return err
-	}
-	logSuccess(string(ResourceUserGroups), "file", "groups.go", "count", len(diff))
-	return nil
+	return saveAsGo(u, wanted, nil, "groups.go", "Group", nil)
 }

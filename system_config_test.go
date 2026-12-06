@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -154,7 +153,8 @@ func TestTimedate_TimezoneValidation(t *testing.T) {
 	}
 }
 
-// TestKeyboard_EmptyParametersHandled verifies proper handling of optional keyboard parameters
+// TestKeyboard_EmptyParametersHandled verifies x11KeymapArgs keeps interior
+// placeholders and drops trailing empties.
 func TestKeyboard_EmptyParametersHandled(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -189,6 +189,14 @@ func TestKeyboard_EmptyParametersHandled(t *testing.T) {
 			expectedArgs: []string{"set-x11-keymap", "--no-convert", "us", "pc105", "", "ctrl:nocaps"},
 		},
 		{
+			name:         "variant but no model",
+			layout:       "us",
+			model:        "",
+			variant:      "dvorak",
+			options:      "",
+			expectedArgs: []string{"set-x11-keymap", "--no-convert", "us", "", "dvorak"},
+		},
+		{
 			name:         "only layout",
 			layout:       "us",
 			model:        "",
@@ -200,37 +208,7 @@ func TestKeyboard_EmptyParametersHandled(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			// FIXED: Install() properly handles empty parameters
-			// It only adds non-empty parameters, but uses "" placeholders when needed
-
-			// Simulate the logic from Install()
-			x11Args := []string{"set-x11-keymap", "--no-convert", tc.layout}
-
-			// Only add optional parameters if they're non-empty
-			if tc.model != "" {
-				x11Args = append(x11Args, tc.model)
-				if tc.variant != "" {
-					x11Args = append(x11Args, tc.variant)
-					if tc.options != "" {
-						x11Args = append(x11Args, tc.options)
-					}
-				} else if tc.options != "" {
-					// variant empty but options set: need empty variant placeholder
-					x11Args = append(x11Args, "", tc.options)
-				}
-			} else if tc.variant != "" {
-				// model empty but variant set: need empty model placeholder
-				x11Args = append(x11Args, "", tc.variant)
-				if tc.options != "" {
-					x11Args = append(x11Args, tc.options)
-				}
-			} else if tc.options != "" {
-				// both empty but options set: need two empty placeholders
-				x11Args = append(x11Args, "", "", tc.options)
-			}
-
-			require.Equal(t, tc.expectedArgs, x11Args,
-				"Command args should be constructed correctly")
+			require.Equal(t, tc.expectedArgs, x11KeymapArgs(tc.layout, tc.model, tc.variant, tc.options))
 		})
 	}
 }
@@ -335,95 +313,57 @@ func TestInstall_RaceConditionKnown(t *testing.T) {
 	t.Log("This behavior is by design: config markers in Wanted(), values from global in Install()")
 }
 
-// TestInstall_MalformedConfigRejected verifies validation for malformed config strings
+// TestInstall_MalformedConfigRejected verifies splitConfig and validateConfig
+// reject malformed items before Install acts on them.
 func TestInstall_MalformedConfigRejected(t *testing.T) {
 	tests := []struct {
 		name          string
 		config        string
-		expectError   bool
 		errorContains string
 	}{
 		{
 			name:          "missing colon separator",
 			config:        "timezone America/New_York",
-			expectError:   true,
 			errorContains: "malformed config (missing colon)",
 		},
 		{
 			name:          "empty value",
 			config:        "timezone:",
-			expectError:   true,
 			errorContains: "timezone cannot be empty",
 		},
 		{
 			name:          "unknown type",
 			config:        "unknown:value",
-			expectError:   true,
 			errorContains: "unrecognized system config type",
-		},
-		{
-			name:          "multiple colons handled",
-			config:        "locale:en_US.UTF-8",
-			expectError:   false,
-			errorContains: "",
 		},
 		{
 			name:          "invalid ntp value",
 			config:        "ntp:maybe",
-			expectError:   true,
 			errorContains: "invalid ntp value",
+		},
+		{
+			name:          "multiple colons",
+			config:        "timezone:America/New_York:extra",
+			errorContains: "invalid timezone",
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			// FIXED: Install() now validates config format
-			// and returns errors for malformed configs
-
-			// Simulate validation logic
-			parts := strings.SplitN(tc.config, ":", 2)
-			if len(parts) != 2 {
-				// Should return error
-				require.True(t, tc.expectError, "Malformed config should be rejected")
-				return
+			kind, value, err := splitConfig(tc.config)
+			if err == nil {
+				err = validateConfig(kind, value)
 			}
-
-			configType := parts[0]
-			configValue := parts[1]
-
-			// Check if type is recognized
-			var err error
-			switch configType {
-			case "timezone":
-				err = validateTimezone(configValue)
-			case "ntp":
-				if configValue != "enabled" && configValue != "disabled" {
-					err = fmt.Errorf("invalid ntp value (must be enabled or disabled): %s", configValue)
-				}
-			case "locale":
-				err = validateLocale(configValue)
-			case "keyboard":
-				// No validation on value for keyboard marker
-			default:
-				err = fmt.Errorf("unrecognized system config type: %s", configType)
-			}
-
-			if tc.expectError {
-				require.Error(t, err, "Config %q should produce error", tc.config)
-				if tc.errorContains != "" {
-					require.Contains(t, err.Error(), tc.errorContains)
-				}
-			} else {
-				require.NoError(t, err, "Valid config %q should not error", tc.config)
-			}
-
-			// Test actual Install() if it's a valid config
-			if !tc.expectError {
-				// Can't actually run Install() in test without sudo, but we verified validation
-				t.Logf("Config %q passed validation", tc.config)
-			}
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.errorContains)
 		})
 	}
+
+	kind, value, err := splitConfig("locale:en_US.UTF-8")
+	require.NoError(t, err)
+	require.Equal(t, "locale", kind)
+	require.Equal(t, "en_US.UTF-8", value)
+	require.NoError(t, validateConfig(kind, value))
 }
 
 // TestWanted_NTPDisableSupported verifies NTP disable is now supported

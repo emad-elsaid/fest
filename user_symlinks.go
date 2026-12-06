@@ -67,25 +67,21 @@ var systemDirs = []string{
 	"/usr/share",
 }
 
-// Cache for ListInstalled to avoid expensive operations being called twice
-var symlinkCache struct {
-	sync.Mutex
-	result []string
-	cached bool
-}
+// symlinkCache memoizes the expensive broken-symlink scan within one command.
+var symlinkCache listCache
 
 type symlinks struct{}
 
-func (u symlinks) ResourceName() string                          { return string(ResourceBrokenSymlinks) }
-func (u symlinks) Wanted() []string                              { return []string{} }
-func (u symlinks) Match(want, have string) bool                  { return want == have }
-func (u symlinks) GetDependencies() (map[string][]string, error) { return nil, nil }
-func (u symlinks) SaveAsGo([]string) error                       { return nil }
+func (s symlinks) ResourceName() ResourceName                    { return ResourceBrokenSymlinks }
+func (s symlinks) Wanted() []string                              { return []string{} }
+func (s symlinks) Match(want, have string) bool                  { return want == have }
+func (s symlinks) GetDependencies() (map[string][]string, error) { return nil, nil }
+func (s symlinks) SaveAsGo([]string) error                       { return nil }
 
 // findBrokenSymlinks walks searchPath looking for symlinks and keeps the ones
 // whose target cannot be resolved. The walk is read-only and the scanned
 // directories are world-readable, so no elevated privileges are required.
-func (u symlinks) findBrokenSymlinks(searchPath string) ([]string, error) {
+func findBrokenSymlinks(searchPath string) ([]string, error) {
 	links, err := fd.Symlinks(searchPath, ignoredDirs)
 	if err != nil {
 		return nil, err
@@ -138,69 +134,52 @@ func isBrokenLink(link string) bool {
 		errors.Is(err, syscall.ENOTDIR)
 }
 
-func (u symlinks) ListInstalled() ([]string, error) {
-	// Return cached result if available
-	symlinkCache.Lock()
-	if symlinkCache.cached {
-		result := symlinkCache.result
-		symlinkCache.Unlock()
-		return result, nil
-	}
-	symlinkCache.Unlock()
-
-	// Get home directory
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
-
-	// Collect all directories to scan
-	dirsToScan := []string{home}
-	for _, sysDir := range systemDirs {
-		if _, err := os.Stat(sysDir); os.IsNotExist(err) {
-			continue // Skip directories that don't exist
+func (s symlinks) ListInstalled() ([]string, error) {
+	return symlinkCache.getOrSet(func() ([]string, error) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
 		}
-		dirsToScan = append(dirsToScan, sysDir)
-	}
 
-	// Scan all directories in parallel
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var allSymlinks []string
-
-	for _, dir := range dirsToScan {
-		wg.Go(func() {
-			symlinks, err := u.findBrokenSymlinks(dir)
-			if err != nil {
-				slog.Debug("Failed to check "+dir, "error", err)
-				return
+		dirsToScan := []string{home}
+		for _, sysDir := range systemDirs {
+			if _, err := os.Stat(sysDir); os.IsNotExist(err) {
+				continue // Skip directories that don't exist
 			}
-			mu.Lock()
-			allSymlinks = append(allSymlinks, symlinks...)
-			mu.Unlock()
-		})
-	}
+			dirsToScan = append(dirsToScan, sysDir)
+		}
 
-	wg.Wait()
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var allSymlinks []string
 
-	// Cache the result
-	symlinkCache.Lock()
-	symlinkCache.result = allSymlinks
-	symlinkCache.cached = true
-	symlinkCache.Unlock()
+		for _, dir := range dirsToScan {
+			wg.Go(func() {
+				links, err := findBrokenSymlinks(dir)
+				if err != nil {
+					slog.Debug("Failed to check "+dir, "error", err)
+					return
+				}
+				mu.Lock()
+				allSymlinks = append(allSymlinks, links...)
+				mu.Unlock()
+			})
+		}
 
-	return allSymlinks, nil
+		wg.Wait()
+		return allSymlinks, nil
+	})
 }
 
-func (u symlinks) ListExplicit() ([]string, error) {
-	return u.ListInstalled()
+func (s symlinks) ListExplicit() ([]string, error) {
+	return s.ListInstalled()
 }
 
-func (u symlinks) Install([]string) error      { return nil }
-func (u symlinks) MarkExplicit([]string) error { return nil }
-func (u symlinks) Update() error               { return nil }
+func (s symlinks) Install([]string) error      { return nil }
+func (s symlinks) MarkExplicit([]string) error { return nil }
+func (s symlinks) Update() error               { return nil }
 
-func (u symlinks) isSystemPath(path string) bool {
+func (s symlinks) isSystemPath(path string) bool {
 	for _, sysDir := range systemDirs {
 		if strings.HasPrefix(path, sysDir+"/") || path == sysDir {
 			return true
@@ -209,25 +188,19 @@ func (u symlinks) isSystemPath(path string) bool {
 	return false
 }
 
-func (u symlinks) Uninstall(symlinks []string) error {
-	// Clear cache since we're modifying symlinks
-	symlinkCache.Lock()
-	symlinkCache.cached = false
-	symlinkCache.result = nil
-	symlinkCache.Unlock()
+func (s symlinks) Uninstall(links []string) error {
+	symlinkCache.invalidate()
 
 	errs := []error{}
 
-	for _, link := range symlinks {
+	for _, link := range links {
 		slog.Debug("Removing " + link)
 
-		if u.isSystemPath(link) {
-			// Use sudo for system paths
+		if s.isSystemPath(link) {
 			if err := types.Sudo("rm", link).Interactive().Error(); err != nil {
 				errs = append(errs, err)
 			}
 		} else {
-			// Regular removal for user paths
 			if err := os.Remove(link); err != nil {
 				errs = append(errs, err)
 			}

@@ -40,7 +40,7 @@ func BenchmarkDiffManagers(b *testing.B) {
 	b.Cleanup(func() { slog.SetDefault(previous) })
 
 	for _, manager := range allManagers() {
-		b.Run(manager.ResourceName(), func(b *testing.B) {
+		b.Run(string(manager.ResourceName()), func(b *testing.B) {
 			b.ReportAllocs()
 
 			for b.Loop() {
@@ -67,10 +67,7 @@ func resetManagerCaches(manager packageManager) {
 	npmListCache.invalidate()
 	rubyListCache.invalidate()
 
-	symlinkCache.Lock()
-	symlinkCache.cached = false
-	symlinkCache.result = nil
-	symlinkCache.Unlock()
+	symlinkCache.invalidate()
 }
 
 // BenchmarkSymlinksListInstalled measures the broken-symlink scan.
@@ -85,10 +82,7 @@ func BenchmarkSymlinksListInstalled(b *testing.B) {
 	b.ReportAllocs()
 
 	for b.Loop() {
-		symlinkCache.Lock()
-		symlinkCache.cached = false
-		symlinkCache.result = nil
-		symlinkCache.Unlock()
+		symlinkCache.invalidate()
 
 		if _, err := manager.ListInstalled(); err != nil {
 			b.Fatal(err)
@@ -108,7 +102,6 @@ func BenchmarkBrokenSymlinksByDir(b *testing.B) {
 	}
 
 	dirs := append([]string{home}, systemDirs...)
-	manager := symlinks{}
 
 	for _, dir := range dirs {
 		b.Run(dir, func(b *testing.B) {
@@ -119,7 +112,7 @@ func BenchmarkBrokenSymlinksByDir(b *testing.B) {
 			b.ReportAllocs()
 
 			for b.Loop() {
-				if _, err := manager.findBrokenSymlinks(dir); err != nil {
+				if _, err := findBrokenSymlinks(dir); err != nil {
 					b.Fatal(err)
 				}
 			}

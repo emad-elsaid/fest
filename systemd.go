@@ -86,7 +86,7 @@ type systemdManager struct {
 	socketWanted *[]string
 }
 
-func (s systemdManager) ResourceName() string         { return string(s.resource) }
+func (s systemdManager) ResourceName() ResourceName   { return s.resource }
 func (s systemdManager) Wanted() []string             { return *s.wanted }
 func (s systemdManager) Match(want, have string) bool { return want == have }
 
@@ -102,26 +102,15 @@ func (s *systemdManager) invalidate() {
 }
 
 func (s *systemdManager) Install(units []string) error {
-	defer s.invalidate()
-
-	var args []string
-	if s.user {
-		args = append(args, "--user")
-	}
-
-	args = append(args, "enable", "--now")
-	for _, unit := range units {
-		args = append(args, unit+"."+s.unitType)
-	}
-
-	if s.user {
-		return types.Cmd("systemctl", args...).Interactive().Error()
-	}
-
-	return types.Sudo("systemctl", args...).Interactive().Error()
+	return s.unitCommand("enable", units)
 }
 
 func (s *systemdManager) Uninstall(units []string) error {
+	return s.unitCommand("disable", units)
+}
+
+// unitCommand enables or disables the given units in this manager's scope.
+func (s *systemdManager) unitCommand(verb string, units []string) error {
 	defer s.invalidate()
 
 	var args []string
@@ -129,7 +118,7 @@ func (s *systemdManager) Uninstall(units []string) error {
 		args = append(args, "--user")
 	}
 
-	args = append(args, "disable", "--now")
+	args = append(args, verb, "--now")
 	for _, unit := range units {
 		args = append(args, unit+"."+s.unitType)
 	}
@@ -157,23 +146,7 @@ func (s *systemdManager) ImplicitWanted() []string {
 }
 
 func (s *systemdManager) SaveAsGo(wanted []string) error {
-	installed, err := s.ListInstalled()
-	if err != nil {
-		return err
-	}
-
-	diff := lo.Without(installed, wanted...)
-	diff = lo.Without(diff, s.ImplicitWanted()...)
-	if len(diff) == 0 {
-		logSuccess(s.ResourceName())
-		return nil
-	}
-
-	if err := writeGoFile(s.filename, s.funcName, diff); err != nil {
-		return err
-	}
-	logSuccess(s.ResourceName(), "file", s.filename, "count", len(diff))
-	return nil
+	return saveAsGo(s, wanted, s.ImplicitWanted(), s.filename, s.funcName, nil)
 }
 
 // activatedServices returns the service units that are activated by the

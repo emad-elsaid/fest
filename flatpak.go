@@ -38,7 +38,7 @@ type flatpak struct{}
 
 func (f flatpak) Wanted() []string { return wantedFlatpak }
 
-func (f flatpak) ResourceName() string         { return string(ResourceFlatpak) }
+func (f flatpak) ResourceName() ResourceName   { return ResourceFlatpak }
 func (f flatpak) Match(want, have string) bool { return want == have }
 
 func (f flatpak) ListInstalled() ([]string, error) {
@@ -126,20 +126,5 @@ func (f flatpak) GetDependencies() (map[string][]string, error) {
 }
 
 func (f flatpak) SaveAsGo(wanted []string) error {
-	installed, err := f.ListExplicit()
-	if err != nil {
-		return err
-	}
-
-	diff := lo.Without(installed, wanted...)
-	if len(diff) == 0 {
-		logSuccess(string(ResourceFlatpak))
-		return nil
-	}
-
-	if err := writeGoFile("flatpak.go", "Flatpak", diff); err != nil {
-		return err
-	}
-	logSuccess(string(ResourceFlatpak), "file", "flatpak.go", "count", len(diff))
-	return nil
+	return saveAsGo(f, wanted, nil, "flatpak.go", "Flatpak", nil)
 }

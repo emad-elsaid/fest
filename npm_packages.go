@@ -44,8 +44,8 @@ func NpmPackage(pkgs ...string) {
 
 type npmPackages struct{}
 
-func (n npmPackages) Wanted() []string     { return wantedNpmPackages }
-func (n npmPackages) ResourceName() string { return string(ResourceNpmPackages) }
+func (n npmPackages) Wanted() []string           { return wantedNpmPackages }
+func (n npmPackages) ResourceName() ResourceName { return ResourceNpmPackages }
 
 func (n npmPackages) Match(want, have string) bool {
 	wantName, wantVer := splitNpmVer(want)
@@ -380,20 +380,5 @@ func (n npmPackages) Update() error {
 }
 
 func (n npmPackages) SaveAsGo(wanted []string) error {
-	installed, err := n.ListExplicit()
-	if err != nil {
-		return err
-	}
-
-	diff := subtract(n, installed, wanted)
-	if len(diff) == 0 {
-		logSuccess(string(ResourceNpmPackages))
-		return nil
-	}
-
-	if err := writeGoFile("npm_packages.go", "NpmPackage", diff); err != nil {
-		return err
-	}
-	logSuccess(string(ResourceNpmPackages), "file", "npm_packages.go", "count", len(diff))
-	return nil
+	return saveAsGo(n, wanted, nil, "npm_packages.go", "NpmPackage", nil)
 }

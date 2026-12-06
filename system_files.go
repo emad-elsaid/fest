@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/manifoldco/promptui"
 )
@@ -47,8 +48,8 @@ func sudoRead(path string) ([]byte, error) {
 	return content, err
 }
 
-// scanSystemDirs returns all files in the system files directories and their target paths
-func scanSystemDirs() (map[string]string, error) {
+// scanSystemFiles returns every source file and the system path it maps to.
+func scanSystemFiles() (map[string]string, error) {
 	targetToSources := make(map[string][]string)
 
 	for _, systemFilesDir := range systemFilesDirs {
@@ -94,14 +95,14 @@ const ResourceSystemFiles ResourceName = "System files"
 
 type systemFiles struct{}
 
-func (s systemFiles) ResourceName() string { return string(ResourceSystemFiles) }
+func (s systemFiles) ResourceName() ResourceName { return ResourceSystemFiles }
 func (s systemFiles) Wanted() []string {
-	dirFiles, err := scanSystemDirs()
+	sourceToTarget, err := scanSystemFiles()
 	if err != nil {
 		slog.Warn("Failed to list system files directory", "error", err)
 	}
-	wanted := make([]string, 0, len(dirFiles))
-	for _, targetPath := range dirFiles {
+	wanted := make([]string, 0, len(sourceToTarget))
+	for _, targetPath := range sourceToTarget {
 		wanted = append(wanted, targetPath)
 	}
 
@@ -109,22 +110,20 @@ func (s systemFiles) Wanted() []string {
 }
 func (s systemFiles) Match(want, have string) bool { return want == have }
 func (s systemFiles) ListInstalled() ([]string, error) {
-	// Check directory-based files
-
-	dirFiles, err := scanSystemDirs()
+	sourceToTarget, err := scanSystemFiles()
 	if err != nil {
 		return nil, err
 	}
 
-	installed := make([]string, 0, len(dirFiles))
+	installed := make([]string, 0, len(sourceToTarget))
 
 	// Files we deployed whose source was since deleted from the system dirs
 	// can't be seen by the walk above. Read them back from state so they're
 	// reported as installed and offered for uninstall, instead of being
 	// orphaned on the system forever.
 	if state, stateErr := loadState(); stateErr == nil {
-		current := make(map[string]struct{}, len(dirFiles))
-		for _, targetPath := range dirFiles {
+		current := make(map[string]struct{}, len(sourceToTarget))
+		for _, targetPath := range sourceToTarget {
 			current[targetPath] = struct{}{}
 		}
 		for targetPath, entry := range state.Files {
@@ -142,20 +141,17 @@ func (s systemFiles) ListInstalled() ([]string, error) {
 		}
 	}
 
-	for srcPath, targetPath := range dirFiles {
-		// Read source file content
+	for srcPath, targetPath := range sourceToTarget {
 		srcContent, err := os.ReadFile(srcPath)
 		if err != nil {
 			continue
 		}
 
-		// Read target file content
 		targetContent, err := sudoRead(targetPath)
 		if err != nil {
 			continue
 		}
 
-		// Compare contents exactly
 		if bytes.Equal(srcContent, targetContent) {
 			installed = append(installed, targetPath)
 		}
@@ -165,11 +161,7 @@ func (s systemFiles) ListInstalled() ([]string, error) {
 }
 func (s systemFiles) ListExplicit() ([]string, error) { return s.ListInstalled() }
 func (s systemFiles) Install(ops []string) error {
-	state, err := loadState()
-	if err != nil {
-		slog.Warn("Failed to load state, starting fresh", "error", err)
-		state = &systemFilesState{Version: 1, Files: make(map[string]fileState)}
-	}
+	state := loadOrInitState()
 	// Persist tracked state even if a later operation fails, so files already
 	// deployed in this run stay restorable/uninstallable.
 	defer func() {
@@ -178,135 +170,195 @@ func (s systemFiles) Install(ops []string) error {
 		}
 	}()
 
-	dirFiles, err := scanSystemDirs()
+	sourceToTarget, err := scanSystemFiles()
 	if err != nil {
 		return err
 	}
-
-	targetToSrc := make(map[string]string, len(dirFiles))
-	for src, dst := range dirFiles {
-		targetToSrc[dst] = src
-	}
+	targetToSource := invertMap(sourceToTarget)
 
 	for _, targetPath := range ops {
-		srcPath, ok := targetToSrc[targetPath]
+		srcPath, ok := targetToSource[targetPath]
 		if !ok {
 			return fmt.Errorf("source file not found for target: %s", targetPath)
 		}
-
-		srcInfo, err := os.Stat(srcPath)
+		skip, err := s.installFile(state, srcPath, targetPath)
 		if err != nil {
-			return fmt.Errorf("failed to stat source file %s: %w", srcPath, err)
+			return err
 		}
-
-		content, err := os.ReadFile(srcPath)
-		if err != nil {
-			return fmt.Errorf("failed to read source file %s: %w", srcPath, err)
+		if skip {
+			continue
 		}
-
-		targetInfo, targetErr := os.Stat(targetPath)
-		perm := srcInfo.Mode().Perm()
-		if targetErr == nil && targetInfo.Mode().IsRegular() {
-			perm = targetInfo.Mode().Perm()
-		}
-
-		// Track state before modification
-
-		entry, tracked := state.Files[targetPath]
-		if tracked && entry.OriginalMode != 0 && targetErr != nil {
-			perm = os.FileMode(entry.OriginalMode)
-		}
-		if !tracked {
-			// First time managing this file
-			entry = fileState{}
-			if currentContent, readErr := sudoRead(targetPath); readErr == nil {
-				// File exists - backup it
-				entry.OriginalExists = true
-				entry.OriginalHash = sha256Sum(currentContent)
-				entry.OriginalMode = uint32(perm)
-				if backupPath, backupErr := backup(targetPath, currentContent, perm); backupErr == nil {
-					entry.BackupPath = backupPath
-					backupAbs := filepath.Join(stateDir(), backupPath)
-					if info, err := os.Stat(backupAbs); err == nil {
-						entry.OriginalMode = uint32(info.Mode().Perm())
-					}
-					if stored, err := os.ReadFile(backupAbs); err == nil {
-						entry.OriginalHash = sha256Sum(stored)
-					}
-				} else {
-					slog.Warn("Failed to backup", "path", targetPath, "error", backupErr)
-				}
-			}
-		} else {
-			// Check for external modifications
-			if currentContent, readErr := sudoRead(targetPath); readErr == nil {
-				currentHash := sha256Sum(currentContent)
-				if currentHash != entry.InstalledHash && currentHash != entry.OriginalHash {
-					action := askOverwrite(targetPath)
-					switch action {
-					case "skip":
-						continue
-					case "backup":
-						extBackup := targetPath[1:] + ".external.backup"
-						extPath := filepath.Join(backupsDir(), extBackup)
-						if err := os.MkdirAll(filepath.Dir(extPath), 0755); err != nil {
-							slog.Warn("Failed to create backup dir", "path", extPath, "error", err)
-							continue
-						}
-						if err := writeExact(extPath, currentContent, 0o600); err != nil {
-							slog.Warn("Failed to back up external changes", "path", extPath, "error", err)
-							continue
-						}
-						slog.Info("Backed up external changes", "path", extPath)
-					}
-				}
-			}
-		}
-
-		// Create parent directories
-		slog.Debug("Copying " + srcPath + " → " + targetPath)
-		dir := filepath.Dir(targetPath)
-
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			if !os.IsPermission(err) {
-				return fmt.Errorf("failed to create parent dir %s: %w", dir, err)
-			}
-			if err := types.Sudo("mkdir", "-p", dir).Interactive().Error(); err != nil {
-				return fmt.Errorf("failed to create parent dir %s: %w", dir, err)
-			}
-		}
-		if err := types.Sudo("install", "-m", fmt.Sprintf("%04o", perm), srcPath, targetPath).Error(); err != nil {
-			return fmt.Errorf("failed to install %s: %w", targetPath, err)
-		}
-
-		if installed, readErr := sudoRead(targetPath); readErr == nil {
-			entry.InstalledHash = sha256Sum(installed)
-		} else {
-			slog.Warn("Could not verify installed content; recording pre-install hash",
-				"path", targetPath, "error", readErr)
-			entry.InstalledHash = sha256Sum(content)
-		}
-		// Update state
-		entry.InstalledAt = nowRFC3339()
-		state.Files[targetPath] = entry
 	}
-
 	return nil
 }
 
-func askOverwrite(path string) string {
+// loadOrInitState loads tracked state, falling back to an empty state.
+func loadOrInitState() *systemFilesState {
+	state, err := loadState()
+	if err == nil {
+		return state
+	}
+	slog.Warn("Failed to load state, starting fresh", "error", err)
+	return &systemFilesState{Version: 1, Files: make(map[string]fileState)}
+}
+
+// invertMap swaps a source->target map into target->source.
+func invertMap(m map[string]string) map[string]string {
+	inverted := make(map[string]string, len(m))
+	for key, value := range m {
+		inverted[value] = key
+	}
+	return inverted
+}
+
+// installFile deploys one file, returning true when the user chose to skip it.
+func (s systemFiles) installFile(state *systemFilesState, srcPath, targetPath string) (skip bool, err error) {
+	srcInfo, err := os.Stat(srcPath)
+	if err != nil {
+		return false, fmt.Errorf("failed to stat source file %s: %w", srcPath, err)
+	}
+	content, err := os.ReadFile(srcPath)
+	if err != nil {
+		return false, fmt.Errorf("failed to read source file %s: %w", srcPath, err)
+	}
+
+	targetInfo, targetErr := os.Stat(targetPath)
+	perm := srcInfo.Mode().Perm()
+	if targetErr == nil && targetInfo.Mode().IsRegular() {
+		perm = targetInfo.Mode().Perm()
+	}
+
+	entry, tracked := state.Files[targetPath]
+	if tracked && entry.OriginalMode != 0 && targetErr != nil {
+		perm = os.FileMode(entry.OriginalMode)
+	}
+
+	if !tracked {
+		entry = trackOriginal(targetPath, perm)
+	} else if s.resolveExternalChange(targetPath, entry) {
+		return true, nil
+	}
+
+	if err := deployFile(srcPath, targetPath, perm); err != nil {
+		return false, err
+	}
+
+	entry.InstalledHash = installedHash(targetPath, content)
+	entry.InstalledAt = nowRFC3339()
+	state.Files[targetPath] = entry
+	return false, nil
+}
+
+// trackOriginal records and backs up a file before fest first overwrites it.
+func trackOriginal(targetPath string, perm os.FileMode) fileState {
+	entry := fileState{}
+	currentContent, err := sudoRead(targetPath)
+	if err != nil {
+		return entry
+	}
+
+	entry.OriginalExists = true
+	entry.OriginalHash = sha256Sum(currentContent)
+	entry.OriginalMode = uint32(perm)
+
+	backupPath, err := backup(targetPath, currentContent, perm)
+	if err != nil {
+		slog.Warn("Failed to backup", "path", targetPath, "error", err)
+		return entry
+	}
+
+	entry.BackupPath = backupPath
+	backupAbs := filepath.Join(stateDir(), backupPath)
+	if info, err := os.Stat(backupAbs); err == nil {
+		entry.OriginalMode = uint32(info.Mode().Perm())
+	}
+	if stored, err := os.ReadFile(backupAbs); err == nil {
+		entry.OriginalHash = sha256Sum(stored)
+	}
+	return entry
+}
+
+// resolveExternalChange prompts when a tracked file was edited outside fest.
+// It returns true when the file should be skipped.
+func (s systemFiles) resolveExternalChange(targetPath string, entry fileState) bool {
+	currentContent, err := sudoRead(targetPath)
+	if err != nil {
+		return false
+	}
+	currentHash := sha256Sum(currentContent)
+	if currentHash == entry.InstalledHash || currentHash == entry.OriginalHash {
+		return false
+	}
+
+	action, err := askOverwrite(targetPath)
+	if err != nil {
+		slog.Warn("Failed to prompt for external change, skipping", "path", targetPath, "error", err)
+		return true
+	}
+	if action != "backup" {
+		return action == "skip"
+	}
+
+	extPath := filepath.Join(backupsDir(), strings.TrimPrefix(targetPath, "/")+".external.backup")
+	if err := os.MkdirAll(filepath.Dir(extPath), 0755); err != nil {
+		slog.Warn("Failed to create backup dir", "path", extPath, "error", err)
+		return true
+	}
+	if err := writeExact(extPath, currentContent, 0600); err != nil {
+		slog.Warn("Failed to back up external changes", "path", extPath, "error", err)
+		return true
+	}
+	slog.Info("Backed up external changes", "path", extPath)
+	return false
+}
+
+// deployFile installs srcPath to targetPath with the given permissions.
+func deployFile(srcPath, targetPath string, perm os.FileMode) error {
+	slog.Debug("Copying " + srcPath + " → " + targetPath)
+	dir := filepath.Dir(targetPath)
+
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		if !os.IsPermission(err) {
+			return fmt.Errorf("failed to create parent dir %s: %w", dir, err)
+		}
+		if err := types.Sudo("mkdir", "-p", dir).Interactive().Error(); err != nil {
+			return fmt.Errorf("failed to create parent dir %s: %w", dir, err)
+		}
+	}
+
+	if err := types.Sudo("install", "-m", fmt.Sprintf("%04o", perm), srcPath, targetPath).Error(); err != nil {
+		return fmt.Errorf("failed to install %s: %w", targetPath, err)
+	}
+	return nil
+}
+
+// installedHash hashes the deployed file, falling back to the source content.
+func installedHash(targetPath string, fallback []byte) string {
+	installed, err := sudoRead(targetPath)
+	if err != nil {
+		slog.Warn("Could not verify installed content; recording pre-install hash",
+			"path", targetPath, "error", err)
+		return sha256Sum(fallback)
+	}
+	return sha256Sum(installed)
+}
+
+func askOverwrite(path string) (string, error) {
 	prompt := promptui.Select{
 		Label: fmt.Sprintf("File %s was modified externally", path),
 		Items: []string{"Overwrite", "Skip", "Backup external then overwrite"},
 	}
-	idx, _, _ := prompt.Run()
+	idx, _, err := prompt.Run()
+	if err != nil {
+		return "", err
+	}
 	switch idx {
 	case 1:
-		return "skip"
+		return "skip", nil
 	case 2:
-		return "backup"
+		return "backup", nil
 	default:
-		return "overwrite"
+		return "overwrite", nil
 	}
 }
 func (s systemFiles) Uninstall(ops []string) error {

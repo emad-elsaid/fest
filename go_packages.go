@@ -22,7 +22,7 @@ type goPackages struct{}
 
 func (g goPackages) Wanted() []string { return wantedGoPackages }
 
-func (g goPackages) ResourceName() string { return string(ResourceGoPackages) }
+func (g goPackages) ResourceName() ResourceName { return ResourceGoPackages }
 
 func (g goPackages) Match(want, have string) bool {
 	return matchVersion(want, have, splitVer)
@@ -229,22 +229,7 @@ func (g goPackages) Update() error {
 }
 
 func (g goPackages) SaveAsGo(wanted []string) error {
-	installed, err := g.ListExplicit()
-	if err != nil {
-		return err
-	}
-
-	diff := subtract(g, installed, wanted)
-	if len(diff) == 0 {
-		logSuccess(string(ResourceGoPackages))
-		return nil
-	}
-
-	if err := writeGoFile("go_packages.go", "GoPackage", diff); err != nil {
-		return err
-	}
-	logSuccess(string(ResourceGoPackages), "file", "go_packages.go", "count", len(diff))
-	return nil
+	return saveAsGo(g, wanted, nil, "go_packages.go", "GoPackage", nil)
 }
 
 // GoPackage declares Go packages to install using `go install`.

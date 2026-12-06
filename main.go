@@ -9,6 +9,13 @@ import (
 	"sync"
 )
 
+const (
+	commandApply  = "apply"
+	commandSave   = "save"
+	commandDiff   = "diff"
+	commandUpdate = "update"
+)
+
 // Main is the entry point for the archlinux configuration management system.
 // It handles command-line argument parsing and dispatches to the appropriate command handler.
 //
@@ -45,25 +52,21 @@ func Main() {
 		slog.Warn("Extra arguments ignored", "arguments", args[1:])
 	}
 
-	dotfilesDir, err := workingDir()
-	checkFatal(err, "Failed to get current working dir")
-	stowDir := filepath.Join(dotfilesDir, "user")
-
 	// Check and install dependencies
-	if command == "diff" {
+	if command == commandDiff {
 		checkWarn(checkDependencies(false), "Dependency check failed")
 	} else {
 		checkFatal(checkDependencies(true), "Dependency check failed")
 	}
 
 	switch command {
-	case "apply":
-		cmdApply(stowDir)
-	case "save":
-		cmdSave(stowDir)
-	case "diff":
+	case commandApply:
+		cmdApply(dotfilesStowDir())
+	case commandSave:
+		cmdSave(dotfilesStowDir())
+	case commandDiff:
 		cmdDiff()
-	case "update":
+	case commandUpdate:
 		cmdUpdate()
 	default:
 		slog.Error("Unknown command", "command", command)
@@ -103,23 +106,47 @@ Configuration:
         fest.Package("vim", "git")
         fest.Service("docker")
         fest.Timedate("America/New_York", true)
+
+Environment:
+    FEST_DEBUG  Show debug logs (hidden by default)
 `)
 }
 
-// newUnit creates a new systemd manager for the given resource type.
-func newUnit(res ResourceName, unit, fn, file string, user bool, wanted *[]string) *systemdManager {
-	return &systemdManager{
-		resource: res, unitType: unit, user: user, wanted: wanted,
-		funcName: fn, filename: file,
-	}
+// dotfilesStowDir returns the stow directory inside the current working dir.
+func dotfilesStowDir() string {
+	dotfilesDir, err := workingDir()
+	checkFatal(err, "Failed to get current working dir")
+	return filepath.Join(dotfilesDir, "user")
 }
 
 // allManagers returns all package managers in the order they should be processed.
 func allManagers() []packageManager {
-	userServices := newUnit(ResourceUserServices, "service", "Service", "services.go", true, &services)
-	userServices.socketWanted = &sockets
-	sysServices := newUnit(ResourceSystemServices, "service", "SystemService", "system_services.go", false, &systemServices)
-	sysServices.socketWanted = &systemSockets
+	userServices := &systemdManager{
+		resource:     ResourceUserServices,
+		unitType:     "service",
+		user:         true,
+		wanted:       &services,
+		funcName:     "Service",
+		filename:     "services.go",
+		socketWanted: &sockets,
+	}
+	userSockets := &systemdManager{
+		resource: ResourceUserSockets,
+		unitType: "socket",
+		user:     true,
+		wanted:   &sockets,
+		funcName: "Socket",
+		filename: "sockets.go",
+	}
+	sysServices := &systemdManager{
+		resource:     ResourceSystemServices,
+		unitType:     "service",
+		user:         false,
+		wanted:       &systemServices,
+		funcName:     "SystemService",
+		filename:     "system_services.go",
+		socketWanted: &systemSockets,
+	}
 
 	return []packageManager{
 		systemConfigManager{},
@@ -132,11 +159,32 @@ func allManagers() []packageManager {
 		symlinks{},
 		systemFiles{},
 		userServices,
-		newUnit(ResourceUserTimers, "timer", "Timer", "timers.go", true, &timers),
-		newUnit(ResourceUserSockets, "socket", "Socket", "sockets.go", true, &sockets),
+		&systemdManager{
+			resource: ResourceUserTimers,
+			unitType: "timer",
+			user:     true,
+			wanted:   &timers,
+			funcName: "Timer",
+			filename: "timers.go",
+		},
+		userSockets,
 		sysServices,
-		newUnit(ResourceSystemTimers, "timer", "SystemTimer", "system_timers.go", false, &systemTimers),
-		newUnit(ResourceSystemSockets, "socket", "SystemSocket", "system_sockets.go", false, &systemSockets),
+		&systemdManager{
+			resource: ResourceSystemTimers,
+			unitType: "timer",
+			user:     false,
+			wanted:   &systemTimers,
+			funcName: "SystemTimer",
+			filename: "system_timers.go",
+		},
+		&systemdManager{
+			resource: ResourceSystemSockets,
+			unitType: "socket",
+			user:     false,
+			wanted:   &systemSockets,
+			funcName: "SystemSocket",
+			filename: "system_sockets.go",
+		},
 	}
 }
 
@@ -150,7 +198,7 @@ func cmdDiff() {
 	var wg sync.WaitGroup
 	for _, mgr := range allManagers() {
 		wg.Go(func() {
-			checkWarn(diffMgr(mgr, mgr.Wanted()), "Failed to diff "+mgr.ResourceName())
+			checkWarn(diffMgr(mgr, mgr.Wanted()), "Failed to diff "+string(mgr.ResourceName()))
 		})
 	}
 	wg.Wait()
@@ -165,13 +213,13 @@ func cmdUpdate() {
 	runPhase(PhaseBeforeUpdate)
 
 	for _, mgr := range allManagers() {
-		runCallbacks(mgr.ResourceName(), callbacks.before, "before")
+		runCallbacks(mgr.ResourceName(), callbackBefore)
 
 		if err := mgr.Update(); err != nil {
-			checkWarn(err, "Failed to update "+mgr.ResourceName())
+			checkWarn(err, "Failed to update "+string(mgr.ResourceName()))
 		}
 
-		runCallbacks(mgr.ResourceName(), callbacks.after, "after")
+		runCallbacks(mgr.ResourceName(), callbackAfter)
 	}
 
 	runPhase(PhaseAfterUpdate)
@@ -193,7 +241,7 @@ func cmdSave(stowDir string) {
 	var wg sync.WaitGroup
 	for _, mgr := range allManagers() {
 		wg.Go(func() {
-			checkWarn(mgr.SaveAsGo(mgr.Wanted()), "Failed to save "+mgr.ResourceName())
+			checkWarn(mgr.SaveAsGo(mgr.Wanted()), "Failed to save "+string(mgr.ResourceName()))
 		})
 	}
 	wg.Wait()
@@ -210,14 +258,14 @@ func cmdApply(stowDir string) {
 	checkFatal(stow.Apply(), "Failed to apply with stow")
 
 	for _, mgr := range allManagers() {
-		runCallbacks(mgr.ResourceName(), callbacks.before, "before")
+		runCallbacks(mgr.ResourceName(), callbackBefore)
 
 		err := syncMgr(mgr, mgr.Wanted())
 		if err != nil {
-			checkWarn(err, "Failed to sync "+mgr.ResourceName())
+			checkWarn(err, "Failed to sync "+string(mgr.ResourceName()))
 		}
 
-		runCallbacks(mgr.ResourceName(), callbacks.after, "after")
+		runCallbacks(mgr.ResourceName(), callbackAfter)
 	}
 
 	runPhase(PhaseAfterApply)

@@ -43,8 +43,8 @@ func SystemdBugFakeSystemctl(t *testing.T) string {
 	return state
 }
 
-// TestCallbacksInvalidateSystemdCache verifies that units enabled by a lifecycle
-// callback are visible to the next systemd manager.
+// TestCallbacksInvalidateSystemdCache verifies that running a lifecycle callback
+// drops the systemd unit cache so state changed since the last listing is seen.
 func TestCallbacksInvalidateSystemdCache(t *testing.T) {
 	state := SystemdBugFakeSystemctl(t)
 	invalidateSystemd()
@@ -64,7 +64,14 @@ func TestCallbacksInvalidateSystemdCache(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 
-	runCallbacks("test", map[string][]Callback{"test": {func() {}}}, "after")
+	const resource ResourceName = "systemd-cache-invalidation-test"
+	After(resource, func() {})
+	t.Cleanup(func() {
+		callbacks.Lock()
+		delete(callbacks.after, string(resource))
+		callbacks.Unlock()
+	})
+	runCallbacks(resource, callbackAfter)
 
 	units, err := systemctlUnits("timer", true)
 	require.NoError(t, err)

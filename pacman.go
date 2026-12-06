@@ -10,7 +10,6 @@ import (
 
 	"github.com/emad-elsaid/fest/alpm"
 	"github.com/emad-elsaid/fest/yay"
-	"github.com/samber/lo"
 )
 
 // ResourcePackages is the resource name for pacman packages.
@@ -59,7 +58,7 @@ func neverIgnore(string, []string) bool { return false }
 
 func (p pacman) Wanted() []string { return packages }
 
-func (p pacman) ResourceName() string         { return string(ResourcePackages) }
+func (p pacman) ResourceName() ResourceName   { return ResourcePackages }
 func (p pacman) Match(want, have string) bool { return want == have }
 
 // localDatabase reads the local pacman database once per command.
@@ -219,7 +218,7 @@ func (p *pacman) SaveAsGo(wanted []string) error {
 		return err
 	}
 
-	diff := lo.Without(installed, wanted...)
+	diff := subtract(p, installed, wanted)
 	if len(diff) == 0 {
 		logSuccess(string(ResourcePackages))
 		return nil

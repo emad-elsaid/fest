@@ -3,6 +3,7 @@ package fest
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -258,23 +259,97 @@ func TestGroup_Deduplication(t *testing.T) {
 	require.Equal(t, len(groups), len(lo.Uniq(groups)))
 }
 
-// NOT A BUG: Verify SaveAsGo logic is correct
-func TestSaveAsGo_LogicCorrect(t *testing.T) {
-	installed := []string{"docker", "wheel", "audio"}
-	wanted := []string{"docker"}
+// TestSaveAsGo verifies the shared save helper skips wanted items, drops
+// excluded items, applies transforms with deduplication, and writes nothing
+// when there is nothing to save.
+func TestSaveAsGo(t *testing.T) {
+	tests := []struct {
+		name      string
+		installed []string
+		wanted    []string
+		exclude   []string
+		transform func(string) string
+		want      []string
+		notWant   []string
+		noFile    bool
+	}{
+		{
+			name:      "skips wanted",
+			installed: []string{"docker", "wheel", "audio"},
+			wanted:    []string{"docker"},
+			want:      []string{"wheel", "audio"},
+			notWant:   []string{"docker"},
+		},
+		{
+			name:      "drops excluded",
+			installed: []string{"a", "b", "c"},
+			exclude:   []string{"c"},
+			want:      []string{"a", "b"},
+			notWant:   []string{"c"},
+		},
+		{
+			name:      "transform dedupes",
+			installed: []string{"a@1 amd64", "a@1 arm64", "b@2"},
+			transform: func(spec string) string {
+				name, _ := splitVer(spec)
+				return name
+			},
+			want:    []string{"a", "b"},
+			notWant: []string{"a@1 amd64", "a@1 arm64"},
+		},
+		{
+			name:      "nothing to save",
+			installed: []string{"docker", "wheel"},
+			wanted:    []string{"docker", "wheel"},
+			noFile:    true,
+		},
+	}
 
-	// SaveAsGo finds groups installed but not in wanted
-	// to save them to file
-	diff := lo.Without(installed, wanted...)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			pm := saveMock{explicit: tc.installed}
+			require.NoError(t, saveAsGo(pm, tc.wanted, tc.exclude, "groups.go", "Group", tc.transform))
 
-	require.ElementsMatch(t, []string{"wheel", "audio"}, diff)
+			if tc.noFile {
+				_, err := os.Stat("save_groups.go")
+				require.True(t, os.IsNotExist(err), "nothing to save should not write a file")
+				return
+			}
+
+			data, err := os.ReadFile("save_groups.go")
+			require.NoError(t, err)
+			for _, item := range tc.want {
+				require.Equal(t, 1, strings.Count(string(data), strconv.Quote(item)),
+					"expected %q exactly once", item)
+			}
+			for _, item := range tc.notWant {
+				require.NotContains(t, string(data), strconv.Quote(item))
+			}
+		})
+	}
 }
+
+// saveMock implements packageManager with a fixed explicit list.
+type saveMock struct{ explicit []string }
+
+func (m saveMock) ResourceName() ResourceName                    { return "save-mock" }
+func (m saveMock) Wanted() []string                              { return nil }
+func (m saveMock) Match(want, have string) bool                  { return want == have }
+func (m saveMock) ListInstalled() ([]string, error)              { return m.explicit, nil }
+func (m saveMock) ListExplicit() ([]string, error)               { return m.explicit, nil }
+func (m saveMock) Install([]string) error                        { return nil }
+func (m saveMock) Uninstall([]string) error                      { return nil }
+func (m saveMock) MarkExplicit([]string) error                   { return nil }
+func (m saveMock) GetDependencies() (map[string][]string, error) { return nil, nil }
+func (m saveMock) Update() error                                 { return nil }
+func (m saveMock) SaveAsGo([]string) error                       { return nil }
 
 // Test basic functionality
 func TestUserGroups_BasicFunctionality(t *testing.T) {
 	u := userGroups{}
 
-	require.Equal(t, "User groups", u.ResourceName())
+	require.Equal(t, ResourceUserGroups, u.ResourceName())
 	require.True(t, u.Match("docker", "docker"))
 	require.False(t, u.Match("docker", "wheel"))
 

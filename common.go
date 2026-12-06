@@ -34,26 +34,25 @@ type listCache struct {
 }
 
 // getOrSet returns the cached result when present; otherwise it computes it
-// with fn, caches the result on success, and returns it. Errors from fn are
+// with fn, caches the result on success, and returns it. The lock is held for
+// the whole computation so concurrent callers share a single scan. fn must not
+// call back into the same cache or it will deadlock. Errors from fn are
 // returned without caching so a later call retries.
 func (c *listCache) getOrSet(fn func() ([]string, error)) ([]string, error) {
 	c.Lock()
+	defer c.Unlock()
+
 	if c.cached {
-		result := c.result
-		c.Unlock()
-		return result, nil
+		return c.result, nil
 	}
-	c.Unlock()
 
 	result, err := fn()
 	if err != nil {
 		return nil, err
 	}
 
-	c.Lock()
 	c.result = result
 	c.cached = true
-	c.Unlock()
 	return result, nil
 }
 
@@ -169,6 +168,38 @@ func matchVersion(want, have string, splitFn func(string) (string, string)) bool
 func isVersionLocked(ver string) bool {
 	ver = strings.TrimSpace(ver)
 	return ver != "" && ver != "latest"
+}
+
+// saveAsGo persists installed resources that are not already wanted. exclude
+// drops resources that must never be declared (e.g. implicit systemd units);
+// transform optionally rewrites each spec (e.g. to strip platform suffixes).
+func saveAsGo(pm packageManager, wanted, exclude []string, file, funcName string, transform func(string) string) error {
+	installed, err := pm.ListExplicit()
+	if err != nil {
+		return err
+	}
+
+	toSave := subtract(pm, installed, wanted)
+	if len(exclude) > 0 {
+		toSave = subtract(pm, toSave, exclude)
+	}
+	if transform != nil {
+		var items []string
+		for _, item := range toSave {
+			addUnique(&items, transform(item))
+		}
+		toSave = items
+	}
+	if len(toSave) == 0 {
+		logSuccess(string(pm.ResourceName()))
+		return nil
+	}
+
+	if err := writeGoFile(file, funcName, toSave); err != nil {
+		return err
+	}
+	logSuccess(string(pm.ResourceName()), "file", file, "count", len(toSave))
+	return nil
 }
 
 // writeGoFile generates a Go source file that calls the given function with the provided items.

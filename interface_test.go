@@ -15,11 +15,12 @@ import (
 
 func TestBefore_ConcurrentRegistration_RaceCondition(t *testing.T) {
 	// SETUP: Reset global state
+	callbacks.Lock()
 	callbacks.before = make(map[string][]Callback)
 	callbacks.after = make(map[string][]Callback)
+	callbacks.Unlock()
 
-	// BUG: Before() modifies global map without synchronization
-	// This test fails with `go test -race`
+	// Regression: Before() must synchronize registry writes so none are lost.
 	const testResource ResourceName = "test-resource"
 	var wg sync.WaitGroup
 	for i := 0; i < 100; i++ {
@@ -38,11 +39,12 @@ func TestBefore_ConcurrentRegistration_RaceCondition(t *testing.T) {
 
 func TestAfter_ConcurrentRegistration_RaceCondition(t *testing.T) {
 	// SETUP: Reset global state
+	callbacks.Lock()
 	callbacks.before = make(map[string][]Callback)
 	callbacks.after = make(map[string][]Callback)
+	callbacks.Unlock()
 
-	// BUG: After() modifies global map without synchronization
-	// This test fails with `go test -race`
+	// Regression: After() must synchronize registry writes so none are lost.
 	const testResource ResourceName = "test-resource"
 	var wg sync.WaitGroup
 	for i := 0; i < 100; i++ {
@@ -61,10 +63,11 @@ func TestAfter_ConcurrentRegistration_RaceCondition(t *testing.T) {
 
 func TestOnCommand_ConcurrentRegistration_RaceCondition(t *testing.T) {
 	// SETUP: Reset global state
-	commandCallbacks = make(map[CommandPhase][]Callback)
+	callbacks.Lock()
+	callbacks.phases = make(map[CommandPhase][]Callback)
+	callbacks.Unlock()
 
-	// BUG: OnCommand() modifies global map without synchronization
-	// This test fails with `go test -race`
+	// Regression: OnCommand() must synchronize registry writes so none are lost.
 	var wg sync.WaitGroup
 	for i := 0; i < 100; i++ {
 		wg.Add(1)
@@ -76,7 +79,7 @@ func TestOnCommand_ConcurrentRegistration_RaceCondition(t *testing.T) {
 	wg.Wait()
 
 	// If no race, should have 100 callbacks registered
-	require.Len(t, commandCallbacks[PhaseBeforeApply], 100,
+	require.Len(t, callbacks.phases[PhaseBeforeApply], 100,
 		"Expected 100 callbacks but race condition may cause lost writes")
 }
 
@@ -97,8 +100,8 @@ func TestRunCallbacks_PanicingCallback_CrashesProgram(t *testing.T) {
 	// FIXED: runCallbacks now recovers from panics
 	// Unlike the bug where it would crash
 	require.NotPanics(t, func() {
-		runCallbacks("test-resource", callbackMap, "before")
-	}, "runCallbacks should recover from panics and not crash")
+		runCallbackList(callbackMap["test-resource"], "test-resource")
+	}, "runCallbackList should recover from panics and not crash")
 }
 
 func TestRunCallbacks_PanicPreventsSubsequentCallbacks(t *testing.T) {
@@ -115,8 +118,8 @@ func TestRunCallbacks_PanicPreventsSubsequentCallbacks(t *testing.T) {
 
 	// FIXED: Panic should be recovered, allowing subsequent callbacks
 	require.NotPanics(t, func() {
-		runCallbacks("test-resource", callbackMap, "before")
-	}, "runCallbacks should recover from panics")
+		runCallbackList(callbackMap["test-resource"], "test-resource")
+	}, "runCallbackList should recover from panics")
 
 	// FIXED: All callbacks should execute despite panic in callback 2
 	require.Equal(t, []int{1, 3}, executed,
@@ -134,8 +137,8 @@ type mockPackageManagerWithFailingRefresh struct {
 	listCallCount int
 }
 
-func (m *mockPackageManagerWithFailingRefresh) ResourceName() string { return "mock" }
-func (m *mockPackageManagerWithFailingRefresh) Wanted() []string     { return []string{} }
+func (m *mockPackageManagerWithFailingRefresh) ResourceName() ResourceName { return "mock" }
+func (m *mockPackageManagerWithFailingRefresh) Wanted() []string           { return []string{} }
 func (m *mockPackageManagerWithFailingRefresh) Match(w, h string) bool {
 	return w == h
 }
@@ -191,6 +194,17 @@ func TestSyncMgr_ListInstalledErrorAfterInstall_SilentlyIgnored(t *testing.T) {
 		"ListInstalled should be called twice (initial + refresh after install)")
 }
 
+func TestDiffMgr_ListInstalledOnce(t *testing.T) {
+	mock := &mockPackageManagerWithFailingRefresh{
+		installed: []string{"a"},
+		explicit:  []string{"a"},
+	}
+
+	require.NoError(t, diffMgr(mock, []string{"a"}))
+	require.Equal(t, 1, mock.listCallCount,
+		"diff should scan installed state once and reuse the snapshot")
+}
+
 // Registering hooks via Before/After is guarded by the callbacks mutex, but
 // runCallbacks reads callbacks.before / callbacks.after directly, with no
 // synchronization. A hook registered from any goroutine
@@ -205,7 +219,7 @@ func TestInterfaceBugRunCallbacksReadsRegistryWithoutLock(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		runCallbacks("interface-bug-sync-check", callbacks.before, "before")
+		runCallbacks("interface-bug-sync-check", callbackBefore)
 		close(done)
 	}()
 
@@ -216,5 +230,6 @@ func TestInterfaceBugRunCallbacksReadsRegistryWithoutLock(t *testing.T) {
 			"concurrent Before/After registration is a data race")
 	case <-time.After(200 * time.Millisecond):
 		callbacks.Unlock()
+		<-done
 	}
 }

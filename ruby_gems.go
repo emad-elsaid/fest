@@ -47,8 +47,8 @@ func RubyGem(gems ...string) { addUnique(&wantedRubyGems, gems...) }
 
 type rubyGems struct{}
 
-func (r rubyGems) Wanted() []string     { return wantedRubyGems }
-func (r rubyGems) ResourceName() string { return string(ResourceRubyGems) }
+func (r rubyGems) Wanted() []string           { return wantedRubyGems }
+func (r rubyGems) ResourceName() ResourceName { return ResourceRubyGems }
 
 // gemVersion drops a native platform suffix from a concrete version.
 func gemVersion(ver string) string {
@@ -274,25 +274,5 @@ func (r rubyGems) Update() error {
 }
 
 func (r rubyGems) SaveAsGo(wanted []string) error {
-	installed, err := r.ListExplicit()
-	if err != nil {
-		return err
-	}
-
-	diff := subtract(r, installed, wanted)
-	if len(diff) == 0 {
-		logSuccess(string(ResourceRubyGems))
-		return nil
-	}
-
-	var specs []string
-	for _, gem := range diff {
-		addUnique(&specs, gemSpec(gem))
-	}
-
-	if err := writeGoFile("ruby_gems.go", "RubyGem", specs); err != nil {
-		return err
-	}
-	logSuccess(string(ResourceRubyGems), "file", "ruby_gems.go", "count", len(specs))
-	return nil
+	return saveAsGo(r, wanted, nil, "ruby_gems.go", "RubyGem", gemSpec)
 }

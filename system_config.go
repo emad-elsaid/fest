@@ -120,7 +120,7 @@ const ResourceSystemConfig ResourceName = "System config"
 
 type systemConfigManager struct{}
 
-func (s systemConfigManager) ResourceName() string { return string(ResourceSystemConfig) }
+func (s systemConfigManager) ResourceName() ResourceName { return ResourceSystemConfig }
 func (s systemConfigManager) Wanted() []string {
 	var wanted []string
 	if systemConfig.Timezone != "" {
@@ -222,98 +222,110 @@ func keyboardConfigured(status string) bool {
 		(systemConfig.Layout == "" || (isSet(layout) && layout == systemConfig.Layout))
 }
 
+// x11KeymapArgs builds localectl set-x11-keymap arguments. Empty interior
+// values stay as placeholders; trailing empties are dropped. --no-convert
+// stops localectl deriving a console keymap from the X11 layout.
+func x11KeymapArgs(layout, model, variant, options string) []string {
+	args := []string{"set-x11-keymap", "--no-convert", layout}
+	optional := []string{model, variant, options}
+	for len(optional) > 0 && optional[len(optional)-1] == "" {
+		optional = optional[:len(optional)-1]
+	}
+	return append(args, optional...)
+}
+
+// splitConfig splits a "kind:value" system config item.
+func splitConfig(cfg string) (kind, value string, err error) {
+	kind, value, ok := strings.Cut(cfg, ":")
+	if !ok {
+		return "", "", fmt.Errorf("malformed config (missing colon): %s", cfg)
+	}
+	return kind, value, nil
+}
+
+// validateConfig checks a parsed system config item before Install acts on it.
+func validateConfig(kind, value string) error {
+	switch kind {
+	case "timezone":
+		if err := validateTimezone(value); err != nil {
+			return fmt.Errorf("invalid timezone: %w", err)
+		}
+	case "ntp":
+		if value != "enabled" && value != "disabled" {
+			return fmt.Errorf("invalid ntp value (must be enabled or disabled): %s", value)
+		}
+	case "locale":
+		if err := validateLocale(value); err != nil {
+			return fmt.Errorf("invalid locale: %w", err)
+		}
+	case "keyboard":
+		// Keyboard values come from the Keyboard() globals, not this string.
+	default:
+		return fmt.Errorf("unrecognized system config type: %s", kind)
+	}
+	return nil
+}
+
 func (s systemConfigManager) ListExplicit() ([]string, error) { return s.ListInstalled() }
 func (s systemConfigManager) Install(configs []string) error {
 	for _, cfg := range configs {
-		parts := strings.SplitN(cfg, ":", 2)
-		if len(parts) != 2 {
-			return fmt.Errorf("malformed config (missing colon): %s", cfg)
+		kind, value, err := splitConfig(cfg)
+		if err != nil {
+			return err
+		}
+		if err := validateConfig(kind, value); err != nil {
+			return err
 		}
 
-		switch parts[0] {
+		switch kind {
 		case "timezone":
-			if err := validateTimezone(parts[1]); err != nil {
-				return fmt.Errorf("invalid timezone: %w", err)
-			}
-			slog.Info("Setting timezone", "timezone", parts[1])
-			if err := types.Sudo("timedatectl", "set-timezone", parts[1]).Interactive().Error(); err != nil {
+			slog.Info("Setting timezone", "timezone", value)
+			if err := types.Sudo("timedatectl", "set-timezone", value).Interactive().Error(); err != nil {
 				return err
 			}
 		case "ntp":
-			if parts[1] == "enabled" {
+			if value == "enabled" {
 				slog.Info("Enabling NTP")
 				if err := types.Sudo("timedatectl", "set-ntp", "true").Interactive().Error(); err != nil {
 					return err
 				}
-			} else if parts[1] == "disabled" {
+			} else {
 				slog.Info("Disabling NTP")
 				if err := types.Sudo("timedatectl", "set-ntp", "false").Interactive().Error(); err != nil {
 					return err
 				}
-			} else {
-				return fmt.Errorf("invalid ntp value (must be enabled or disabled): %s", parts[1])
 			}
 		case "locale":
-			if err := validateLocale(parts[1]); err != nil {
-				return fmt.Errorf("invalid locale: %w", err)
-			}
-			slog.Info("Setting locale", "locale", parts[1])
+			slog.Info("Setting locale", "locale", value)
 			// Use | as sed delimiter to avoid issues with / in locale strings
-			sedPattern := fmt.Sprintf("s|^#%s|%s|", parts[1], parts[1])
+			sedPattern := fmt.Sprintf("s|^#%s|%s|", value, value)
 			if err := types.Sudo("sed", "-i", sedPattern, "/etc/locale.gen").Interactive().Error(); err != nil {
 				slog.Warn("Failed to uncomment locale in /etc/locale.gen", "error", err)
 			}
 			if err := types.Sudo("locale-gen").Interactive().Error(); err != nil {
 				return err
 			}
-			if err := types.Sudo("localectl", "set-locale", "LANG="+firstWord(parts[1])).Interactive().Error(); err != nil {
+			if err := types.Sudo("localectl", "set-locale", "LANG="+firstWord(value)).Interactive().Error(); err != nil {
 				return err
 			}
 		case "keyboard":
 			slog.Info("Setting keyboard configuration")
-			keymapArgs := []string{"set-keymap"}
-			if systemConfig.Keymap != "" {
-				keymapArgs = append(keymapArgs, systemConfig.Keymap)
-			} else {
-				keymapArgs = append(keymapArgs, "us")
+			keymap := systemConfig.Keymap
+			if keymap == "" {
+				keymap = "us"
 			}
-			if err := types.Sudo("localectl", keymapArgs...).Interactive().Error(); err != nil {
+			if err := types.Sudo("localectl", "set-keymap", keymap).Interactive().Error(); err != nil {
 				return err
 			}
 
-			// Set X11 keyboard layout if specified. --no-convert keeps localectl
-			// from deriving a console keymap from the X11 layout, which would
-			// overwrite the keymap set above (e.g. "us,ara" -> "ara").
 			if systemConfig.Layout != "" {
-				x11Args := []string{"set-x11-keymap", "--no-convert", systemConfig.Layout}
-				// Only add optional parameters if they're non-empty
-				if systemConfig.Model != "" {
-					x11Args = append(x11Args, systemConfig.Model)
-					if systemConfig.Variant != "" {
-						x11Args = append(x11Args, systemConfig.Variant)
-						if systemConfig.Options != "" {
-							x11Args = append(x11Args, systemConfig.Options)
-						}
-					} else if systemConfig.Options != "" {
-						// variant empty but options set: need empty variant placeholder
-						x11Args = append(x11Args, "", systemConfig.Options)
-					}
-				} else if systemConfig.Variant != "" {
-					// model empty but variant set: need empty model placeholder
-					x11Args = append(x11Args, "", systemConfig.Variant)
-					if systemConfig.Options != "" {
-						x11Args = append(x11Args, systemConfig.Options)
-					}
-				} else if systemConfig.Options != "" {
-					// both empty but options set: need two empty placeholders
-					x11Args = append(x11Args, "", "", systemConfig.Options)
-				}
-				if err := types.Sudo("localectl", x11Args...).Interactive().Error(); err != nil {
+				args := x11KeymapArgs(systemConfig.Layout, systemConfig.Model, systemConfig.Variant, systemConfig.Options)
+				if err := types.Sudo("localectl", args...).Interactive().Error(); err != nil {
 					return err
 				}
 			}
 		default:
-			return fmt.Errorf("unrecognized system config type: %s", parts[0])
+			return fmt.Errorf("unrecognized system config type: %s", kind)
 		}
 	}
 	return nil

@@ -15,7 +15,7 @@ type ResourceName string
 // Each manager handles a specific type of system resource (packages, services, files, etc.).
 type packageManager interface {
 	// ResourceName returns a human-readable identifier for this resource type.
-	ResourceName() string
+	ResourceName() ResourceName
 
 	// Wanted returns the list of desired resources declared by the user.
 	Wanted() []string
@@ -64,14 +64,16 @@ type implicitWanter interface {
 // Callback is a function that can be executed before or after a package manager operation.
 type Callback func()
 
-// callbacks stores Before and After callbacks for each package manager resource.
+// callbacks is the single registry for resource and command-phase callbacks.
 var callbacks = struct {
 	sync.RWMutex
 	before map[string][]Callback
 	after  map[string][]Callback
+	phases map[CommandPhase][]Callback
 }{
 	before: make(map[string][]Callback),
 	after:  make(map[string][]Callback),
+	phases: make(map[CommandPhase][]Callback),
 }
 
 // Before registers a callback to be executed before the given resource name is synced.
@@ -107,72 +109,71 @@ const (
 	PhaseAfterUpdate  CommandPhase = "after-update"
 )
 
-// commandCallbacks stores callbacks for command lifecycle phases.
-var (
-	commandCallbacks   = make(map[CommandPhase][]Callback)
-	commandCallbacksMu sync.RWMutex
-)
-
 // OnCommand registers a callback to be executed during the given command phase.
 func OnCommand(phase CommandPhase, callback Callback) {
-	commandCallbacksMu.Lock()
-	defer commandCallbacksMu.Unlock()
-	commandCallbacks[phase] = append(commandCallbacks[phase], callback)
+	callbacks.Lock()
+	defer callbacks.Unlock()
+	callbacks.phases[phase] = append(callbacks.phases[phase], callback)
 }
 
 // runPhase runs all callbacks for a given command phase.
 func runPhase(phase CommandPhase) {
-	commandCallbacksMu.RLock()
-	callbacks := commandCallbacks[phase]
-	commandCallbacksMu.RUnlock()
+	callbacks.RLock()
+	cbs := callbacks.phases[phase]
+	callbacks.RUnlock()
 
-	if len(callbacks) == 0 {
+	if len(cbs) == 0 {
 		return
 	}
 
-	slog.Debug(fmt.Sprintf("Executing command callbacks for %s (%d handlers)", phase, len(callbacks)))
-
-	for i, cb := range callbacks {
-		slog.Debug(fmt.Sprintf("Running callback %d/%d for %s", i+1, len(callbacks), phase))
-
-		// Recover from panics to prevent one handler from breaking others
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					slog.Warn(fmt.Sprintf("Callback %d panicked during %s: %v", i+1, phase, r))
-				}
-			}()
-			cb()
-		}()
-	}
+	slog.Debug(fmt.Sprintf("Executing command callbacks for %s (%d handlers)", phase, len(cbs)))
+	runCallbackList(cbs, string(phase))
 }
 
-// runCallbacks runs all callbacks for a given resource and callback type.
-func runCallbacks(resourceName string, callbackMap map[string][]Callback, when string) error {
+// callbackWhen selects which resource callback list to run.
+type callbackWhen string
+
+const (
+	callbackBefore callbackWhen = "before"
+	callbackAfter  callbackWhen = "after"
+)
+
+// runCallbacks runs the before or after callbacks registered for a resource.
+// Callbacks may mutate systemd state, so the unit cache is dropped afterwards.
+func runCallbacks(resourceName ResourceName, when callbackWhen) {
 	callbacks.RLock()
-	cbs := callbackMap[resourceName]
+	var cbs []Callback
+	switch when {
+	case callbackBefore:
+		cbs = callbacks.before[string(resourceName)]
+	case callbackAfter:
+		cbs = callbacks.after[string(resourceName)]
+	}
 	callbacks.RUnlock()
+
 	if len(cbs) == 0 {
-		return nil
+		return
 	}
 
-	for i, cb := range cbs {
-		slog.Debug(fmt.Sprintf("Executing callbacks %s %s manager (%d/%d)", when, resourceName, i+1, len(cbs)))
+	runCallbackList(cbs, string(when)+" "+string(resourceName))
+	invalidateSystemd()
+}
 
-		// Recover from panics to prevent one handler from breaking others
+// runCallbackList runs callbacks in order, recovering panics so one handler
+// cannot break the rest.
+func runCallbackList(cbs []Callback, label string) {
+	for i, cb := range cbs {
+		slog.Debug(fmt.Sprintf("Running callback %d/%d for %s", i+1, len(cbs), label))
+
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					slog.Warn(fmt.Sprintf("Callback %d panicked %s %s: %v", i+1, when, resourceName, r))
+					slog.Warn(fmt.Sprintf("Callback %d panicked for %s: %v", i+1, label, r))
 				}
 			}()
 			cb()
 		}()
 	}
-
-	invalidateSystemd()
-
-	return nil
 }
 
 // implicitWanted returns resources that are implicitly present because another
@@ -200,56 +201,94 @@ func unwanted(pm packageManager, installed, wanted, implicit []string, keep map[
 	return toUninstall
 }
 
+// planInstall returns what to install and mark, plus the installed snapshot.
+func planInstall(pm packageManager, wanted []string) (install, mark, installed []string, err error) {
+	installed, err = pm.ListInstalled()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	explicit, err := pm.ListExplicit()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	install = subtract(pm, wanted, installed)
+	mark = intersect(pm, subtract(pm, wanted, explicit), installed)
+	return install, mark, installed, nil
+}
+
+// planUninstall refreshes installed state and returns resources no longer wanted.
+func planUninstall(pm packageManager, wanted []string) ([]string, error) {
+	deps, err := pm.GetDependencies()
+	if err != nil {
+		return nil, err
+	}
+	installed, err := pm.ListInstalled()
+	if err != nil {
+		return nil, err
+	}
+	return unwantedFor(pm, wanted, installed, deps), nil
+}
+
+// planUninstallFrom is planUninstall with a pre-fetched installed snapshot.
+func planUninstallFrom(pm packageManager, wanted, installed []string) ([]string, error) {
+	deps, err := pm.GetDependencies()
+	if err != nil {
+		return nil, err
+	}
+	return unwantedFor(pm, wanted, installed, deps), nil
+}
+
+// unwantedFor applies dependency-aware keep rules to a wanted/installed pair.
+func unwantedFor(pm packageManager, wanted, installed []string, deps map[string][]string) []string {
+	keep := keepPackages(wanted, deps)
+	return unwanted(pm, installed, wanted, implicitWanted(pm), keep)
+}
+
 // syncMgr syncs the system state with wanted packages.
 // It installs missing packages, marks implicit packages as explicit, and optionally removes unwanted ones.
 func syncMgr(pm packageManager, wanted []string) error {
 	rn := pm.ResourceName()
-	installed, err := pm.ListInstalled()
+
+	toInstall, toMark, _, err := planInstall(pm, wanted)
 	if err != nil {
 		return err
 	}
-	explicit, err := pm.ListExplicit()
-	if err != nil {
-		return err
-	}
-	toInstall := subtract(pm, wanted, installed)
-	toMark := intersect(pm, subtract(pm, wanted, explicit), installed)
 	if len(toMark) > 0 {
-		slog.Info("Marking "+rn+" as explicit", "count", len(toMark))
+		slog.Info("Marking "+string(rn)+" as explicit", "count", len(toMark))
 		if err := pm.MarkExplicit(toMark); err != nil {
 			return err
 		}
 	}
 	if len(toInstall) > 0 {
-		slog.Info("Installing "+rn, "count", len(toInstall))
+		slog.Info("Installing "+string(rn), "count", len(toInstall))
 		if err := pm.Install(toInstall); err != nil {
 			return err
 		}
 	}
-	deps, err := pm.GetDependencies()
+
+	toUninstall, err := planUninstall(pm, wanted)
 	if err != nil {
 		return err
 	}
-	installed, err = pm.ListInstalled() // refresh after install
-	if err != nil {
-		return err
-	}
-	keep := keepPackages(wanted, deps)
-	toUninstall := unwanted(pm, installed, wanted, implicitWanted(pm), keep)
 	if len(toUninstall) == 0 {
-		logSuccess(rn)
+		logSuccess(string(rn))
 		return nil
 	}
-	slog.Info("Found unnecessary "+rn, "count", len(toUninstall), rn, toUninstall)
-	if confirm, _ := askYesNo("Do you want to uninstall these " + rn + "?"); !confirm {
-		slog.Info("Skipping " + rn + " removal")
+	slog.Info("Found unnecessary "+string(rn), "count", len(toUninstall), string(rn), toUninstall)
+	confirm, err := askYesNo("Do you want to uninstall these " + string(rn) + "?")
+	if err != nil {
+		slog.Warn("Failed to confirm removal, skipping", "resource", string(rn), "error", err)
 		return nil
 	}
-	slog.Warn("Uninstalling "+rn, "count", len(toUninstall))
+	if !confirm {
+		slog.Info("Skipping " + string(rn) + " removal")
+		return nil
+	}
+	slog.Warn("Uninstalling "+string(rn), "count", len(toUninstall))
 	if err := pm.Uninstall(toUninstall); err != nil {
 		return err
 	}
-	logSuccess(rn)
+	logSuccess(string(rn))
 	return nil
 }
 
@@ -257,41 +296,34 @@ func syncMgr(pm packageManager, wanted []string) error {
 // This is used by the "diff" command to preview operations.
 func diffMgr(pm packageManager, wanted []string) error {
 	rn := pm.ResourceName()
-	installed, err := pm.ListInstalled()
+
+	toInstall, toMark, installed, err := planInstall(pm, wanted)
 	if err != nil {
 		return err
 	}
-	explicit, err := pm.ListExplicit()
+	toUninstall, err := planUninstallFrom(pm, wanted, installed)
 	if err != nil {
 		return err
 	}
-	toInstall := subtract(pm, wanted, installed)
-	toMark := intersect(pm, subtract(pm, wanted, explicit), installed)
-	deps, err := pm.GetDependencies()
-	if err != nil {
-		return err
-	}
-	keep := keepPackages(wanted, deps)
-	toUninstall := unwanted(pm, installed, wanted, implicitWanted(pm), keep)
 	if len(toInstall) == 0 && len(toMark) == 0 && len(toUninstall) == 0 {
-		logSuccess(rn)
+		logSuccess(string(rn))
 		return nil
 	}
 
-	infoIf(len(toInstall) > 0, "Would install "+rn, "count", len(toInstall), "items", toInstall)
-	infoIf(len(toMark) > 0, "Would mark "+rn+" as explicit", "count", len(toMark), "items", toMark)
+	infoIf(len(toInstall) > 0, "Would install "+string(rn), "count", len(toInstall), "items", toInstall)
+	infoIf(len(toMark) > 0, "Would mark "+string(rn)+" as explicit", "count", len(toMark), "items", toMark)
 
 	// Show detailed uninstall preview for system files
-	if rn == string(ResourceSystemFiles) && len(toUninstall) > 0 {
+	if rn == ResourceSystemFiles && len(toUninstall) > 0 {
 		if sf, ok := pm.(systemFiles); ok {
 			preview := sf.UninstallPreview(toUninstall)
 			for _, path := range toUninstall {
 				action := preview[path]
-				slog.Info("Would uninstall "+rn, "path", path, "action", action)
+				slog.Info("Would uninstall "+string(rn), "path", path, "action", action)
 			}
 		}
 	} else {
-		infoIf(len(toUninstall) > 0, "Would uninstall "+rn, "count", len(toUninstall), "items", toUninstall)
+		infoIf(len(toUninstall) > 0, "Would uninstall "+string(rn), "count", len(toUninstall), "items", toUninstall)
 	}
 	return nil
 }

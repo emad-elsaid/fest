@@ -10,10 +10,14 @@ import (
 // socketManager returns a systemdManager built with the given unit type and
 // optional socket list, used to exercise ImplicitWanted behaviour.
 func socketManager(unitType string, user bool, socketWanted *[]string) *systemdManager {
-	mgr := newUnit(
-		ResourceName("test "+unitType), unitType, "F", "f.go", false, &[]string{},
-	)
-	mgr.user = user
+	mgr := &systemdManager{
+		resource: ResourceName("test " + unitType),
+		unitType: unitType,
+		user:     user,
+		wanted:   &[]string{},
+		funcName: "F",
+		filename: "f.go",
+	}
 	mgr.socketWanted = socketWanted
 	return mgr
 }
@@ -99,7 +103,7 @@ func TestServicesByTriggers(t *testing.T) {
 // unwanted without touching a real systemd instance.
 type unwantedManager struct{}
 
-func (unwantedManager) ResourceName() string             { return "test" }
+func (unwantedManager) ResourceName() ResourceName       { return "test" }
 func (unwantedManager) Wanted() []string                 { return nil }
 func (unwantedManager) Match(want, have string) bool     { return want == have }
 func (unwantedManager) ListInstalled() ([]string, error) { return nil, nil }
