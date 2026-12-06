@@ -1,6 +1,6 @@
 module github.com/emad-elsaid/fest
 
-go 1.26
+go 1.26.0
 
 require (
 	github.com/Jguer/aur v1.2.3
@@ -20,7 +20,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/ulikunitz/xz v0.5.11
 	golang.org/x/net v0.52.0
-	golang.org/x/sys v0.42.0
+	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.41.0
 	gopkg.in/h2non/gock.v1 v1.1.2
 )
