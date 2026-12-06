@@ -2,7 +2,7 @@
 
 Notable changes per release, newest first.
 
-## Unreleased
+## v0.12.0
 
 ### Changed
 - Manager interface split into a small `Manager` plus optional capability interfaces; custom managers can be plugged in with `fest.Register`
