@@ -9,7 +9,7 @@ require (
 	github.com/Morganamilo/go-srcinfo v1.0.0
 	github.com/adrg/strutil v0.3.1
 	github.com/bradleyjkemp/cupaloy v2.3.0+incompatible
-	github.com/deckarep/golang-set/v2 v2.8.0
+	github.com/deckarep/golang-set/v2 v2.9.0
 	github.com/emad-elsaid/types v0.0.6-0.20260122074557-74d5f0af2f87
 	github.com/fatih/color v1.18.0
 	github.com/hashicorp/go-multierror v1.1.1
@@ -37,5 +37,6 @@ require (
 	github.com/mitchellh/mapstructure v1.5.0 // indirect
 	github.com/ohler55/ojg v1.28.0 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
+	go.mongodb.org/mongo-driver v1.17.4 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 )
