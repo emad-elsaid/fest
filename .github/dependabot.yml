@@ -1,7 +1,11 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directory: /
+    # The example module pins fest via a replace directive, so dep bumps must
+    # refresh its go.sum too or its build breaks.
+    directories:
+      - /
+      - /example
     schedule:
       interval: weekly
   - package-ecosystem: github-actions

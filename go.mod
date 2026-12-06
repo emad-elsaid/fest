@@ -1,6 +1,6 @@
 module github.com/emad-elsaid/fest
 
-go 1.26
+go 1.26.0
 
 require (
 	github.com/Jguer/aur v1.2.3
@@ -13,15 +13,15 @@ require (
 	github.com/emad-elsaid/types v0.0.6-0.20260122074557-74d5f0af2f87
 	github.com/fatih/color v1.18.0
 	github.com/hashicorp/go-multierror v1.1.1
-	github.com/hashicorp/go-version v1.8.0
-	github.com/klauspost/compress v1.20.0
+	github.com/hashicorp/go-version v1.9.0
+	github.com/klauspost/compress v1.20.5
 	github.com/leonelquinteros/gotext v1.7.2
 	github.com/manifoldco/promptui v0.9.0
 	github.com/stretchr/testify v1.12.1
-	github.com/ulikunitz/xz v0.5.11
-	golang.org/x/net v0.52.0
-	golang.org/x/sys v0.42.0
-	golang.org/x/term v0.41.0
+	github.com/ulikunitz/xz v0.5.18
+	golang.org/x/net v0.63.0
+	golang.org/x/sys v0.50.0
+	golang.org/x/term v0.48.0
 	gopkg.in/h2non/gock.v1 v1.1.2
 )
 
