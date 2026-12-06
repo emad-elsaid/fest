@@ -18,7 +18,7 @@ jobs:
         # tests can compare against the real binary.
         run: pacman -Syu --noconfirm --needed go gcc stow git
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The container runs as root while the checkout is owned by the runner
       # user, which makes git refuse to read it ("dubious ownership"). Go's VCS
