@@ -27,11 +27,15 @@ func Main() {
 	// flag stops at the first non-flag argument, so `apply -y` would leave -y unread; accept the flag in any position.
 	os.Args = extractYesFlag(os.Args)
 
-	// Handle help before flag parsing: flag.Parse would otherwise consume
-	// --help/-h and print the flag package's stub banner instead of our usage.
+	// Handle help and version before flag parsing: flag.Parse would otherwise
+	// consume --help/-h and print the flag package's stub banner instead of our usage.
 	for _, arg := range os.Args[1:] {
-		if arg == "help" || arg == "--help" || arg == "-h" || arg == "-help" {
+		switch arg {
+		case "help", "--help", "-h", "-help":
 			usage()
+			return
+		case "version", "--version":
+			fmt.Println("fest", Version())
 			return
 		}
 	}
@@ -104,6 +108,8 @@ Commands:
 
     update      Upgrade installed packages, skipping packages that
                 are locked to a specific version
+
+    version     Print the fest version this program was built against
 
     help        Show this help message
 
@@ -191,9 +197,13 @@ func systemdManagers() []Manager {
 }
 
 // allManagers returns every resource manager in the order they should be processed.
+// pacmanIgnore precedes pacman so declared IgnorePkg entries are enforced before upgrades.
 func allManagers() []Manager {
 	managers := []Manager{
 		systemConfigManager{},
+		hostnameManager{},
+		sysctlManager{},
+		pacmanIgnore{},
 		&pacman{},
 		flatpak{},
 		npmPackages{},

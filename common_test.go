@@ -108,6 +108,17 @@ func TestKeepPackages_Cycles(t *testing.T) {
 	})
 }
 
+// fakeSudo installs a `sudo` shim at the front of PATH so code paths that
+// shell out to sudo can execute without real root: the shim no-ops sudo's
+// auth probes and otherwise runs the command as the current user.
+func fakeSudo(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	script := "#!/bin/sh\ncase \"$1\" in -n|-v) exit 0 ;; esac\nexec \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "sudo"), []byte(script), 0755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 func TestSubtractAndIntersect(t *testing.T) {
 	fake := &fakeManager{installed: nil, explicit: nil}
 

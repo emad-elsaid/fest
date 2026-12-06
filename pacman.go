@@ -158,8 +158,8 @@ func (p *pacman) MarkExplicit(pkgs []string) error {
 
 func (p *pacman) Update() error {
 	// The embedded yay sysupgrade refreshes the databases and upgrades both
-	// official repo and AUR packages. Pacman packages are never version-locked
-	// in the declaration, so a full system upgrade is the right behavior.
+	// official repo and AUR packages. Per-package pins are expressed with
+	// fest.IgnorePackage, which writes IgnorePkg entries pacman honors here.
 	client, err := p.client()
 	if err != nil {
 		return err

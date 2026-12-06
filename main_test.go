@@ -103,6 +103,9 @@ func TestExtractYesFlag(t *testing.T) {
 func TestAllManagers_Order(t *testing.T) {
 	builtinOrder := []ResourceName{
 		ResourceSystemConfig,
+		ResourceHostname,
+		ResourceSysctl,
+		ResourcePacmanIgnore,
 		ResourcePackages,
 		ResourceFlatpak,
 		ResourceNpmPackages,
@@ -130,7 +133,8 @@ func TestAllManagers_Order(t *testing.T) {
 	})
 
 	managers := allManagers()
-	require.GreaterOrEqual(t, len(managers), len(builtinOrder))
+	require.Len(t, managers, len(builtinOrder),
+		"registered managers are reset for this test, so allManagers is exactly the built-ins")
 	names := make([]ResourceName, len(builtinOrder))
 	for i, mgr := range managers[:len(builtinOrder)] {
 		names[i] = mgr.ResourceName()

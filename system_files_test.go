@@ -331,11 +331,7 @@ func TestSudoRead_NonexistentFile(t *testing.T) {
 // Install/Uninstall code paths (which shell out to sudo) can execute without
 // real root. The shim no-ops sudo's auth probes and otherwise runs the command.
 func systemFilesBugFakeSudo(t *testing.T) {
-	t.Helper()
-	bin := t.TempDir()
-	script := "#!/bin/sh\ncase \"$1\" in -n|-v) exit 0 ;; esac\nexec \"$@\"\n"
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "sudo"), []byte(script), 0755))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fakeSudo(t)
 }
 
 // TestSystemFilesBugListInstalledWhitespaceContent documents that ListInstalled

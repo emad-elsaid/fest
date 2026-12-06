@@ -17,4 +17,7 @@ const (
 	ResourceSystemFiles    ResourceName = "System files"
 	ResourceSystemConfig   ResourceName = "System config"
 	ResourceBrokenSymlinks ResourceName = "Broken symlinks"
+	ResourceSysctl         ResourceName = "Kernel parameters"
+	ResourceHostname       ResourceName = "Hostname"
+	ResourcePacmanIgnore   ResourceName = "Ignored packages"
 )

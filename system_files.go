@@ -364,6 +364,25 @@ func deployFile(srcPath, targetPath string, perm os.FileMode) error {
 	return nil
 }
 
+// deployText writes content to a temp file and installs it at targetPath with perm.
+func deployText(content, targetPath string, perm os.FileMode) error {
+	tmp, err := os.CreateTemp("", "fest-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+
+	if _, err := tmp.WriteString(content); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return deployFile(tmpPath, targetPath, perm)
+}
+
 // installedHash hashes the deployed file, falling back to the source content.
 func installedHash(targetPath string, fallback []byte) string {
 	installed, err := sudoRead(targetPath)

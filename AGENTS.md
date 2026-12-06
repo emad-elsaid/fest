@@ -50,7 +50,7 @@ go mod verify        # Verify dependencies
 
 ```
 /home/emad/code/fest/
-├── main.go               # Entry point: Fest.Main(), CLI flags, commands (apply/save/diff/update)
+├── main.go               # Entry point: Fest.Main(), CLI flags, commands (apply/save/diff/update/version)
 ├── interface.go          # Manager interface + optional capabilities, Before/After/OnCommand, Register
 ├── resources.go          # All ResourceName constants
 ├── common.go             # Shared utilities (addUnique, askYesNo, subtract, intersect)
@@ -62,6 +62,10 @@ go mod verify        # Verify dependencies
 ├── npm_packages.go       # npm global package manager
 ├── ruby_gems.go          # Ruby gem manager
 ├── systemd.go            # Systemd service/timer/socket manager
+├── hostname.go           # Persistent hostname manager
+├── sysctl.go             # Kernel parameter manager (sysctl.d)
+├── pacman_ignore.go      # pacman.conf IgnorePkg manager (version pinning)
+├── version.go            # Version reported from build info
 ├── system_config.go      # System configuration (timezone, locale, keyboard)
 ├── system_files.go       # Deploy and track system configuration files
 ├── system_files_state.go # State tracking for system files
@@ -183,9 +187,12 @@ managers run after the built-ins.
 **update**: `PhaseBeforeUpdate` → sequential `Update` (Updater managers only, skip version-locked) → `PhaseAfterUpdate` (exits 1 on failures)
 
 ### Manager Processing Order (allManagers)
-`systemConfigManager` → `pacman` → `flatpak` → `npmPackages` → `goPackages` →
-`rubyGems` → `userGroups` → `symlinks` → `systemFiles` → systemd units
+`systemConfigManager` → `hostnameManager` → `sysctlManager` → `pacmanIgnore` →
+`pacman` → `flatpak` → `npmPackages` → `goPackages` → `rubyGems` →
+`userGroups` → `symlinks` → `systemFiles` → systemd units
 (user services/timers/sockets, then system services/timers/sockets).
+`pacmanIgnore` precedes `pacman` so declared IgnorePkg entries are enforced
+before pacman reads the config for installs and upgrades.
 
 ## Common Operations
 

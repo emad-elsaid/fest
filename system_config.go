@@ -332,3 +332,125 @@ func (s systemConfigManager) Uninstall(configs []string) error {
 	slog.Warn("Skipping uninstall for system config", "count", len(configs))
 	return nil
 }
+
+// localectlStatus holds the settings parsed from localectl status output.
+type localectlStatus struct {
+	locale, keymap, layout, model, variant, options string
+}
+
+// parseLocalectl extracts the live settings localectl reports, with "(unset)" values cleared.
+func parseLocalectl(status string) localectlStatus {
+	var s localectlStatus
+	for line := range strings.SplitSeq(status, "\n") {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "System Locale:"); ok {
+			s.locale = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(line, "VC Keymap:"); ok {
+			s.keymap = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(line, "X11 Layout:"); ok {
+			s.layout = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(line, "X11 Model:"); ok {
+			s.model = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(line, "X11 Variant:"); ok {
+			s.variant = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(line, "X11 Options:"); ok {
+			s.options = strings.TrimSpace(v)
+		}
+	}
+
+	for _, field := range []*string{&s.keymap, &s.layout, &s.model, &s.variant, &s.options} {
+		if *field == "(unset)" {
+			*field = ""
+		}
+	}
+	return s
+}
+
+// liveSystemConfig is the system configuration currently in effect.
+type liveSystemConfig struct {
+	timezone string
+	ntp      bool
+	ntpKnown bool
+	locale   localectlStatus
+}
+
+// readLiveSystemConfig reads the timezone, NTP state and localectl settings.
+func readLiveSystemConfig() liveSystemConfig {
+	var live liveSystemConfig
+
+	if out, err := types.Cmd("timedatectl", "show", "-p", "Timezone", "--value").StdoutErr(); err == nil {
+		live.timezone = strings.TrimSpace(out)
+	}
+	if out, err := types.Cmd("timedatectl", "show", "-p", "NTP", "--value").StdoutErr(); err == nil {
+		live.ntp = strings.TrimSpace(out) == "yes"
+		live.ntpKnown = true
+	}
+	if out, err := types.Cmd("localectl", "status").StdoutErr(); err == nil {
+		live.locale = parseLocalectl(out)
+	}
+
+	return live
+}
+
+// localeGenForm converts a LANG value like en_US.UTF-8 (or sr_RS.UTF-8@latin)
+// into the locale.gen form fest.Locale expects.
+func localeGenForm(lang string) string {
+	base, _, _ := strings.Cut(lang, "@")
+	dot := strings.LastIndex(base, ".")
+	if dot == -1 || dot == len(base)-1 {
+		return ""
+	}
+	return lang + " " + base[dot+1:]
+}
+
+// SaveAsGo captures the live system configuration the user has not already declared.
+func (s systemConfigManager) SaveAsGo(wanted []string) error {
+	src, captured := systemConfigSaveSource(readLiveSystemConfig())
+	if !captured {
+		logSuccess(string(ResourceSystemConfig))
+		return nil
+	}
+	if err := os.WriteFile("save_system_config.go", []byte(src), 0644); err != nil {
+		return err
+	}
+	logSuccess(string(ResourceSystemConfig), "file", "save_system_config.go")
+	return nil
+}
+
+// systemConfigSaveSource renders the capture file; it reports whether anything was captured.
+func systemConfigSaveSource(live liveSystemConfig) (string, bool) {
+	var b strings.Builder
+	b.WriteString("package main\n\nimport \"github.com/emad-elsaid/fest\"\n\nfunc init() {\n")
+
+	captured := false
+	// An unknown NTP state must not be captured as "disabled": Timedate
+	// requires a value, so the timezone is skipped when NTP cannot be read.
+	if systemConfig.Timezone == "" && live.ntpKnown && live.timezone != "" && live.timezone != "n/a" {
+		fmt.Fprintf(&b, "\tfest.Timedate(%q, %v)\n", live.timezone, live.ntp)
+		captured = true
+	}
+
+	if systemConfig.Locale == "" {
+		// localectl may print several variables; LANG is the one fest.Locale drives.
+		lang := ""
+		for _, field := range strings.Fields(live.locale.locale) {
+			if l, ok := strings.CutPrefix(field, "LANG="); ok {
+				lang = l
+				break
+			}
+		}
+		if gen := localeGenForm(lang); gen != "" {
+			fmt.Fprintf(&b, "\tfest.Locale(%q)\n", gen)
+			captured = true
+		}
+	}
+
+	if systemConfig.Keymap == "" && systemConfig.Layout == "" && (live.locale.keymap != "" || live.locale.layout != "") {
+		fmt.Fprintf(&b, "\tfest.Keyboard(%q, %q, %q, %q, %q)\n",
+			live.locale.keymap, live.locale.layout, live.locale.model, live.locale.variant, live.locale.options)
+		captured = true
+	}
+
+	b.WriteString("}\n")
+	return b.String(), captured
+}

@@ -17,8 +17,10 @@ A declarative system configuration management framework for Arch Linux written i
 
 - **Declarative Configuration**: Define what you want, not how to get it
 - **Package Management**: Manages pacman packages (including AUR via embedded yay)
+- **Version Pinning**: Keep packages at their current version via pacman's IgnorePkg
 - **Multiple Package Managers**: Support for Flatpak, npm, Go packages, Ruby gems
-- **System Configuration**: Timezone, locale, keyboard settings
+- **System Configuration**: Timezone, locale, keyboard settings, hostname
+- **Kernel Parameters**: Sysctl declarations persisted in /etc/sysctl.d/99-fest.conf
 - **Systemd Services**: Enable/disable system and user services, timers, and sockets
 - **User Groups**: Manage user group memberships
 - **System Files**: Deploy and track system configuration files
@@ -115,12 +117,16 @@ go run . save
 
 - **`save`**: Capture current system state as Go code
   - Generates `.go` files with function calls that match your system
+  - Captures timezone, locale, keyboard and hostname alongside packages
   - Useful after manual installations to capture them declaratively
 
 - **`update`**: Upgrade installed packages to newer versions
   - Updates each package manager's declared packages
   - Skips packages locked to a specific version (e.g. `eslint@8.50.0`)
-  - Runs a full system upgrade for pacman (nothing is version-locked)
+  - Enforces declared `fest.IgnorePackage` entries before the pacman upgrade
+  - Runs a full system upgrade for pacman (IgnorePkg entries are respected)
+
+- **`version`**: Print the fest version this program was built against
 
 `apply`, `save` and `update` exit 1 when any manager fails, so scripts and CI
 can trust the exit code.
@@ -152,6 +158,11 @@ fest.Package("vim", "git", "docker")
 
 // Package groups
 fest.PackageGroup("base-devel")
+
+// Keep packages at their current version during upgrades
+// (writes one consolidated IgnorePkg line to /etc/pacman.conf,
+//  with a .fest.bak backup alongside)
+fest.IgnorePackage("linux", "docker")
 ```
 
 #### Flatpak Applications
@@ -216,6 +227,26 @@ fest.Keyboard(
     "ctrl:nocaps", // options
 )
 ```
+
+#### Hostname
+
+```go
+fest.Hostname("mybox")
+```
+
+#### Kernel Parameters
+
+```go
+fest.Sysctl(
+    "kernel.dmesg_restrict=1",
+    "fs.inotify.max_user_watches=1048576",
+)
+```
+
+Declarations are persisted in `/etc/sysctl.d/99-fest.conf` (the file is
+regenerated to exactly mirror them) and applied live with `sysctl -w`.
+Removed declarations stop being reasserted at boot; their live value
+persists until reboot.
 
 ### Systemd Services
 
@@ -327,6 +358,8 @@ type Manager interface {
 
 - Pacman packages: Uses pacman's built-in explicit/dependency tracking
 - System files: Maintains state in `~/.local/share/dotfiles/system-files-state.json`
+- Kernel parameters: The declaration itself is the state, in `/etc/sysctl.d/99-fest.conf`
+- pacman.conf: A `.fest.bak` copy is written next to it before fest rewrites IgnorePkg
 - Dotfiles: managed by the built-in `stow` package (GNU Stow-compatible symlinks)
 - Services: Tracked via systemd's enabled/disabled state
 
@@ -420,8 +453,9 @@ go run . apply  # Rebuilds state
 
 ## Contributing
 
-Contributions are welcome! This framework is designed to be extended with new
-package managers and resource types.
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for the dev
+setup, test/lint commands and how to add a resource manager, and
+[CHANGELOG.md](CHANGELOG.md) for the release history.
 
 To add a new resource manager:
 

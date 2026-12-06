@@ -311,7 +311,14 @@ func syncMgr(pm Manager, wanted []string) error {
 		logSuccess(string(rn))
 		return nil
 	}
-	slog.Info("Found unnecessary "+string(rn), "count", len(toUninstall), string(rn), toUninstall)
+	if previewer, ok := pm.(UninstallPreviewer); ok {
+		preview := previewer.UninstallPreview(toUninstall)
+		for _, item := range toUninstall {
+			slog.Info("Unnecessary "+string(rn), "item", item, "action", preview[item])
+		}
+	} else {
+		slog.Info("Found unnecessary "+string(rn), "count", len(toUninstall), string(rn), toUninstall)
+	}
 	confirm, err := confirmRemoval("Do you want to uninstall these " + string(rn) + "?")
 	if err != nil {
 		slog.Warn("Failed to confirm removal, skipping", "resource", string(rn), "error", err)
