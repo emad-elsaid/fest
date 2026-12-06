@@ -17,7 +17,7 @@ require (
 	github.com/klauspost/compress v1.20.0
 	github.com/leonelquinteros/gotext v1.7.2
 	github.com/manifoldco/promptui v0.9.0
-	github.com/stretchr/testify v1.11.1
+	github.com/stretchr/testify v1.12.1
 	github.com/ulikunitz/xz v0.5.11
 	golang.org/x/net v0.52.0
 	golang.org/x/sys v0.42.0
@@ -37,5 +37,5 @@ require (
 	github.com/mitchellh/mapstructure v1.5.0 // indirect
 	github.com/ohler55/ojg v1.28.0 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
+	go.yaml.in/yaml/v3 v3.0.5 // indirect
 )
