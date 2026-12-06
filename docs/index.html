@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Fest - Declarative Arch Linux Configuration in Go</title>
-<meta name="description" content="Declarative, immutable system configuration for Arch Linux using Go. All the benefits of NixOS, none of the complexity.">
+<meta name="description" content="Declarative system configuration for Arch Linux using Go. All the benefits of NixOS, none of the complexity.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
@@ -233,13 +233,13 @@
 
 <div class="wrap">
   <div class="hero">
-    <div class="ribbon"><span class="dot-g"></span> immutable config · arch linux · go</div>
+    <div class="ribbon"><span class="dot-g"></span> declarative config · arch linux · go</div>
     <div class="logo">fest<span class="cursor"></span></div>
-    <p class="kicker"><span class="tag">$</span> declarative, immutable system configuration for Arch Linux</p>
+    <p class="kicker"><span class="tag">$</span> declarative system configuration for Arch Linux</p>
     <p class="tagline">
       All the power of declarative infrastructure, none of the complexity.
-      Describe your whole machine in <em>Go</em> — packages, services, files, users —
-      then sync any Arch box to match.
+      Describe your whole machine in <em>Go</em> — packages, services, files,
+      kernel tuning — then sync any Arch box to match.
     </p>
     <div class="ctas">
       <a class="btn primary" href="https://github.com/emad-elsaid/fest">Get Started</a>
@@ -252,12 +252,14 @@
 
 import "github.com/emad-elsaid/fest"
 
-func main() {
+func init() {
     // Declare your entire system in Go
     fest.Package("vim", "git", "docker", "firefox")
     fest.SystemService("docker")
     fest.Timedate("America/New_York", true)
+}
 
+func main() {
     fest.Main() // That's it. Seriously.
 }</code></pre></div>
     </div>
@@ -297,7 +299,7 @@ func main() {
 
     <div class="note">
       <p><strong>// the philosophy</strong></p>
-      <p>NixOS forces you to learn a new language, adopt a new distro, and rewire your mental model of Linux. Fest gives you immutable infrastructure without the friction.</p>
+      <p>NixOS forces you to learn a new language, adopt a new distro, and rewire your mental model of Linux. Fest gives you declarative infrastructure without the friction.</p>
       <p>You already know Go. You already love Arch. Why compromise? Get declarative configuration, reproducible systems, and version-controlled infrastructure — while keeping the Arch ecosystem you trust.</p>
     </div>
 
@@ -330,10 +332,11 @@ func main() {
       <div class="card"><span class="ico">⚡</span><h3>Preview Changes</h3><p><code>go run . diff</code> shows exactly what would change — no surprises, no accidents.</p></div>
       <div class="card"><span class="ico">🧹</span><h3>Automatic Cleanup</h3><p>Tracks what it installed. Remove a package from config, it gets removed from your system.</p></div>
       <div class="card"><span class="ico">🔗</span><h3>Dependency Aware</h3><p>Won't remove packages that other wanted packages depend on. Intelligent resolution.</p></div>
-      <div class="card"><span class="ico">📝</span><h3>State Capture</h3><p><code>go run . save</code> converts current system state into Go code. Perfect for migrations.</p></div>
+      <div class="card"><span class="ico">📝</span><h3>State Capture</h3><p><code>go run . save</code> converts current system state into Go code: packages, services, timezone, locale, keyboard, hostname. Perfect for migrations.</p></div>
       <div class="card"><span class="ico">🎯</span><h3>Lifecycle Hooks</h3><p>Run custom logic before/after specific resources sync. Full programmatic control.</p></div>
-      <div class="card"><span class="ico">⬆️</span><h3>One-Command Updates</h3><p><code>go run . update</code> upgrades every package manager, skipping version-locked packages.</p></div>
-      <div class="card"><span class="ico">🤖</span><h3>LLM Agent Friendly</h3><p>Go's simplicity and tooling make Fest perfect for AI-assisted system management and its compiler.</p></div>
+      <div class="card"><span class="ico">⬆️</span><h3>One-Command Updates</h3><p><code>go run . update</code> upgrades every package manager, honoring <code>IgnorePackage</code> pins and version-locked packages.</p></div>
+      <div class="card"><span class="ico">🐧</span><h3>System &amp; Kernel Tuning</h3><p>Declare hostname and sysctl parameters alongside the rest — persisted in <code>/etc/sysctl.d</code>, applied live.</p></div>
+      <div class="card"><span class="ico">🤖</span><h3>Automation Friendly</h3><p><code>-y</code> skips every prompt and <code>diff</code> exits non-zero on drift, so fest slots straight into CI and provisioning scripts.</p></div>
     </div>
   </section>
 </div>
@@ -347,12 +350,15 @@ func main() {
 
 import "github.com/emad-elsaid/fest"
 
-func main() {
+func init() {
     // Base system packages
     fest.Package(
         "base-devel", "vim", "git", "htop",
         "docker", "kubectl", "terraform",
     )
+
+    // Keep the kernel and docker at their current versions
+    fest.IgnorePackage("linux", "docker")
 
     // Development tools
     fest.GoPackage("github.com/golangci/golangci-lint/cmd/golangci-lint@latest")
@@ -362,8 +368,10 @@ func main() {
     fest.Flatpak("com.slack.Slack", "us.zoom.Zoom")
 
     // System configuration
+    fest.Hostname("mybox")
     fest.Timedate("America/New_York", true)
     fest.Locale("en_US.UTF-8 UTF-8")
+    fest.Sysctl("kernel.dmesg_restrict=1")
 
     // Services & groups
     fest.SystemService("docker", "sshd")
@@ -372,7 +380,9 @@ func main() {
 
     // System files (from system/ directory)
     fest.SystemFilesDir("system")
+}
 
+func main() {
     fest.Main()
 }</code></pre></div>
     </div>
@@ -383,7 +393,10 @@ func main() {
     <div class="h2">install in 60 seconds</div>
     <div class="win">
       <div class="win-head"><span class="dot d1"></span><span class="dot d2"></span><span class="dot d3"></span><span class="win-title">bash</span></div>
-      <div class="win-body"><pre><code class="language-bash"># 1. Create your system configuration
+      <div class="win-body"><pre><code class="language-bash"># 0. You need: Arch Linux and Go 1.26+
+#    (fest is pure Go: no cgo, no libalpm headers)
+
+# 1. Create your system configuration
 mkdir ~/mysystem &amp;&amp; cd ~/mysystem
 go mod init mysystem
 go get github.com/emad-elsaid/fest
@@ -394,14 +407,15 @@ go get github.com/emad-elsaid/fest
 go run . diff
 
 # 4. Apply your configuration
-go run . apply
+go run . apply        # add -y to auto-confirm every prompt
 
-# 5. Update installed packages (skips version-pinned ones)
+# 5. Update installed packages (skips pinned ones)
 go run . update
 
 # 6. Commit to git and deploy anywhere
 git init &amp;&amp; git add . &amp;&amp; git commit -m "Initial system config"</code></pre></div>
     </div>
+    <div class="hl"><code>diff</code> exits <strong>1</strong> when the system doesn't match the declared state — so <code>go run . diff</code> is a drop-in drift check for CI, cron or provisioning scripts. Run <code>go run . version</code> to see which fest release you're on.</div>
     <div class="center-cta">
       <a class="btn primary" href="https://github.com/emad-elsaid/fest">View on GitHub</a>
       <a class="btn" href="https://pkg.go.dev/github.com/emad-elsaid/fest">Read the Docs</a>
