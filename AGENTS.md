@@ -223,3 +223,7 @@ For versioned resources (npm, go packages, ruby gems):
 - `yay/` is a vendored GPL v3 dependency (AUR) - keep it in sync with upstream yay
 - The `docs/` directory holds a GitHub Pages site; `example/` is a sample config
   that imports `fest` via a local `replace` directive
+- **Keep docs in sync with code**: after any user-visible change (new resource
+  type, flag, command, exit codes, behavior), update `README.md` and, when it
+  is user-facing, `docs/index.html` in the same commit. Also update
+  `CHANGELOG.md` under Unreleased. Never let the docs drift from the code.
