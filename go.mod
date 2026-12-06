@@ -13,7 +13,7 @@ require (
 	github.com/emad-elsaid/types v0.0.6-0.20260122074557-74d5f0af2f87
 	github.com/fatih/color v1.18.0
 	github.com/hashicorp/go-multierror v1.1.1
-	github.com/hashicorp/go-version v1.8.0
+	github.com/hashicorp/go-version v1.9.0
 	github.com/klauspost/compress v1.20.0
 	github.com/leonelquinteros/gotext v1.7.2
 	github.com/manifoldco/promptui v0.9.0
