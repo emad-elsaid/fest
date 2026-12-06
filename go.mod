@@ -1,6 +1,6 @@
 module github.com/emad-elsaid/fest
 
-go 1.26.0
+go 1.27
 
 require (
 	github.com/Jguer/aur v1.2.3
@@ -15,7 +15,7 @@ require (
 	github.com/hashicorp/go-multierror v1.1.1
 	github.com/hashicorp/go-version v1.9.0
 	github.com/klauspost/compress v1.20.5
-	github.com/leonelquinteros/gotext v1.7.2
+	github.com/leonelquinteros/gotext v1.8.0
 	github.com/manifoldco/promptui v0.9.0
 	github.com/stretchr/testify v1.12.1
 	github.com/ulikunitz/xz v0.5.18
