@@ -65,51 +65,32 @@ func (u userStow) options(dotfilesDir, targetDir string, adopt bool) stow.Option
 // Apply stows the user/ tree into the home directory, prompting to resolve any
 // target files that would be overwritten.
 func (u userStow) Apply() error {
-	dotfilesDir, targetDir, err := u.dirs()
-	if err != nil {
-		return err
-	}
-
-	opts := u.options(dotfilesDir, targetDir, false)
-	if err := u.resolveConflicts("user", &opts); err != nil {
-		return fmt.Errorf("failed to handle conflicts: %w", err)
-	}
-
-	plan, err := stow.Stow("user", opts)
-	if err != nil {
-		return fmt.Errorf("failed to apply dotfiles: %w", err)
-	}
-
-	if len(plan.Actions) == 0 {
-		logSuccess("Dotfiles")
-		return nil
-	}
-
-	logSuccess("Dotfiles")
-	return nil
+	return u.apply(false)
 }
 
 // Save adopts files from the home directory into the user/ tree, so local
 // edits are captured as dotfiles.
 func (u userStow) Save() error {
+	return u.apply(true)
+}
+
+// apply stows the user/ tree, adopting target files when adopt is set.
+func (u userStow) apply(adopt bool) error {
 	dotfilesDir, targetDir, err := u.dirs()
 	if err != nil {
 		return err
 	}
 
-	opts := u.options(dotfilesDir, targetDir, true)
+	opts := u.options(dotfilesDir, targetDir, adopt)
 	if err := u.resolveConflicts("user", &opts); err != nil {
 		return fmt.Errorf("failed to handle conflicts: %w", err)
 	}
 
-	plan, err := stow.Stow("user", opts)
-	if err != nil {
-		return fmt.Errorf("adoption failed: %w", err)
-	}
-
-	if len(plan.Actions) == 0 {
-		logSuccess("Dotfiles")
-		return nil
+	if _, err := stow.Stow("user", opts); err != nil {
+		if adopt {
+			return fmt.Errorf("adoption failed: %w", err)
+		}
+		return fmt.Errorf("failed to apply dotfiles: %w", err)
 	}
 
 	logSuccess("Dotfiles")
