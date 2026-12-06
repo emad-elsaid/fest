@@ -27,7 +27,7 @@ func TestRenderPageFromSource(t *testing.T) {
 		"fest.IgnorePackage(pkgs ...string)",
 		"fest.Register(m Manager)",
 		"<code>Manager</code>",
-		"go run ./cmd/gendocs",
+		"generated directly from the fest source",
 	} {
 		if !strings.Contains(html, needle) {
 			t.Errorf("generated page is missing %q", needle)

@@ -31,6 +31,15 @@ after touching the public API.
 5. Add it to `allManagers()` in `main.go`, or register it from user code with
    `fest.Register(myManager{})`
 
+Any change to the exported API also updates the website's reference page:
+
+```bash
+go run ./cmd/gendocs   # regenerates docs/api.html; never edit it by hand
+```
+
+Add new exported functions to the group table in `cmd/gendocs/main.go`; the
+generator and CI both fail if a declaration is missing from the page.
+
 Write table-driven tests alongside your source, following the existing
 `*_test.go` files.
 
