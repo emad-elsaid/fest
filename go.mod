@@ -1,6 +1,6 @@
 module github.com/emad-elsaid/fest
 
-go 1.26.0
+go 1.27
 
 require (
 	github.com/Jguer/aur v1.2.3
@@ -10,7 +10,7 @@ require (
 	github.com/adrg/strutil v0.3.1
 	github.com/bradleyjkemp/cupaloy v2.3.0+incompatible
 	github.com/deckarep/golang-set/v2 v2.8.0
-	github.com/emad-elsaid/types v0.0.6-0.20260122074557-74d5f0af2f87
+	github.com/emad-elsaid/types v0.1.0
 	github.com/fatih/color v1.18.0
 	github.com/hashicorp/go-multierror v1.1.1
 	github.com/hashicorp/go-version v1.9.0
