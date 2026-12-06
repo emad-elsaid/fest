@@ -18,7 +18,7 @@ require (
 	github.com/leonelquinteros/gotext v1.7.2
 	github.com/manifoldco/promptui v0.9.0
 	github.com/stretchr/testify v1.12.1
-	github.com/ulikunitz/xz v0.5.11
+	github.com/ulikunitz/xz v0.5.18
 	golang.org/x/net v0.52.0
 	golang.org/x/sys v0.42.0
 	golang.org/x/term v0.41.0
